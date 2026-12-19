@@ -4,9 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'project_view.dart';
 
-const canvasDark = Color(0xff0b1215),
-    surfaceDeep = Color(0xff10191d),
-    softWhite = Color(0xffe7f0e9);
+const canvasDark = Color(0xff0c0e13),
+    surfaceDeep = Color(0xff13161e),
+    softWhite = Color(0xfff3f6ff);
+
 TextStyle technical({
   double size = 10,
   Color color = muted,
@@ -17,6 +18,7 @@ TextStyle technical({
   color: color,
   fontWeight: weight,
 );
+
 Color partColor(String type) => componentCategories[type] == 'Sources'
     ? const Color(0xfff1c67a)
     : componentCategories[type] == 'Semiconductors'
@@ -26,9 +28,11 @@ Color partColor(String type) => componentCategories[type] == 'Sources'
 class LabLogo extends StatelessWidget {
   const LabLogo({super.key, this.size = 32});
   final double size;
+
   @override
   Widget build(BuildContext context) =>
       CustomPaint(size: Size.square(size), painter: _LogoPainter());
+
 }
 
 class _LogoPainter extends CustomPainter {
@@ -36,38 +40,36 @@ class _LogoPainter extends CustomPainter {
   void paint(Canvas c, Size s) {
     c.save();
     c.scale(s.width / 32);
-    c.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(0, 0, 32, 32),
-        const Radius.circular(9),
-      ),
-      Paint()..color = accent,
-    );
-    final p = Paint()
-      ..color = canvasDark
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
+    final pen = Paint()
+      ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+      ..strokeWidth = 2.8
+      ..style = PaintingStyle.stroke
+      ..color = accent;
     c.drawPath(
       Path()
-        ..moveTo(23, 9)
-        ..lineTo(12, 9)
-        ..lineTo(8, 13)
-        ..lineTo(8, 16)
-        ..lineTo(20, 16)
-        ..lineTo(24, 20)
-        ..lineTo(24, 23)
-        ..lineTo(10, 23),
-      p,
+        ..moveTo(27, 10)
+        ..lineTo(16, 3)
+        ..lineTo(5, 10)
+        ..lineTo(5, 14)
+        ..lineTo(13, 14)
+        ..lineTo(17, 9)
+        ..lineTo(14, 23)
+        ..lineTo(19, 18)
+        ..lineTo(27, 18)
+        ..lineTo(27, 22)
+        ..lineTo(16, 29)
+        ..lineTo(5, 22),
+      pen,
     );
-    c.drawCircle(const Offset(23, 9), 1.9, Paint()..color = canvasDark);
-    c.drawCircle(const Offset(10, 23), 1.9, Paint()..color = canvasDark);
+    c.drawCircle(const Offset(27, 10), 2, Paint()..color = softWhite);
+    c.drawCircle(const Offset(5, 22), 2, Paint()..color = softWhite);
     c.restore();
   }
 
   @override
   bool shouldRepaint(covariant _LogoPainter old) => false;
+
 }
 
 class LabSurface extends StatelessWidget {
@@ -76,12 +78,13 @@ class LabSurface extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.color = panel,
-    this.radius = 16,
+    this.radius = 8,
   });
   final Widget child;
   final EdgeInsets padding;
   final Color color;
   final double radius;
+
   @override
   Widget build(BuildContext context) => Material(
     color: color,
@@ -92,12 +95,14 @@ class LabSurface extends StatelessWidget {
     clipBehavior: Clip.antiAlias,
     child: Padding(padding: padding, child: child),
   );
+
 }
 
 class LabSection extends StatelessWidget {
   const LabSection(this.label, {super.key, this.trailing});
   final String label;
   final Widget? trailing;
+
   @override
   Widget build(BuildContext context) => Row(
     children: [
@@ -112,12 +117,14 @@ class LabSection extends StatelessWidget {
       ?trailing,
     ],
   );
+
 }
 
 class LabMetric extends StatelessWidget {
   const LabMetric(this.label, this.value, {super.key, this.color = softWhite});
   final String label, value;
   final Color color;
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -138,20 +145,25 @@ class LabMetric extends StatelessWidget {
       ),
     ],
   );
+
 }
 
 class CircuitPreview extends StatefulWidget {
   const CircuitPreview(this.name, {super.key});
   final String name;
+
   @override
   State<CircuitPreview> createState() => _CircuitPreviewState();
+
 }
 
 class _CircuitPreviewState extends State<CircuitPreview> {
   static final parsed = <String, Map<String, dynamic>>{};
   late final Future<Map<String, dynamic>> data = load();
+
   Future<Map<String, dynamic>> load() async {
     final cached = parsed[widget.name];
+
     if (cached != null) return cached;
     final value =
         jsonDecode(
@@ -159,6 +171,7 @@ class _CircuitPreviewState extends State<CircuitPreview> {
             )
             as Map<String, dynamic>;
     parsed[widget.name] = value;
+
     return value;
   }
 
@@ -175,15 +188,17 @@ class _CircuitPreviewState extends State<CircuitPreview> {
       ),
     ),
   );
+
 }
 
 class _PreviewPainter extends CustomPainter {
   _PreviewPainter(this.project);
   final Map<String, dynamic>? project;
+
   @override
   void paint(Canvas c, Size s) {
     final grid = Paint()
-      ..color = const Color(0xff293b3b)
+      ..color = const Color(0xff333948)
       ..strokeWidth = 1.2;
     for (double x = 8; x < s.width; x += 16) {
       for (double y = 8; y < s.height; y += 16) {
@@ -192,6 +207,7 @@ class _PreviewPainter extends CustomPainter {
     }
     if (project == null) return;
     final parts = componentsOf(project!);
+
     if (parts.isEmpty) return;
     final minX =
             parts.map((p) => (p['x'] as num).toDouble()).reduce(math.min) - 65,
@@ -215,7 +231,7 @@ class _PreviewPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1 / scale
       ..strokeJoin = StrokeJoin.round
-      ..color = const Color(0xff507168);
+      ..color = const Color(0xff627187);
     for (final w in wiresOf(project!)) {
       final a = terminalPosition(project!, w['from'] as String),
           b = terminalPosition(project!, w['to'] as String);
@@ -229,8 +245,9 @@ class _PreviewPainter extends CustomPainter {
         pen,
       );
     }
-    pen.color = const Color(0xffc6e2b8);
+    pen.color = const Color(0xff54e5ff);
     pen.strokeWidth = 1.4 / scale;
+
     for (final part in parts) {
       c.save();
       c.translate((part['x'] as num).toDouble(), (part['y'] as num).toDouble());
@@ -248,11 +265,13 @@ class _PreviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PreviewPainter old) => old.project != project;
+
 }
 
 class NodeVoltagePlot extends CustomPainter {
   NodeVoltagePlot(this.nodes);
   final List<dynamic> nodes;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (nodes.isEmpty) return;
@@ -280,6 +299,7 @@ class NodeVoltagePlot extends CustomPainter {
       Paint()..color = edge,
     );
     final height = size.height / nodes.length;
+
     for (int i = 0; i < nodes.length; i++) {
       final y = (i + .5) * height,
           end = left + (values[i] - low) / (high - low) * width;
@@ -300,4 +320,34 @@ class NodeVoltagePlot extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant NodeVoltagePlot old) => old.nodes != nodes;
+
 }
+
+// Reflect luminance while retaining hue across the custom-painted workbench.
+Widget daylight(bool enabled, Widget child) => enabled
+    ? ColorFiltered(
+        colorFilter: const ColorFilter.matrix([
+          .56,
+          -1.34,
+          -.22,
+          0,
+          255,
+          -.44,
+          -.34,
+          -.22,
+          0,
+          255,
+          -.44,
+          -1.34,
+          .78,
+          0,
+          255,
+          0,
+          0,
+          0,
+          1,
+          0,
+        ]),
+        child: child,
+      )
+    : child;

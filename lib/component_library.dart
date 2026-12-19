@@ -4,12 +4,15 @@ import 'design_system.dart';
 
 class ComponentLibrary extends StatefulWidget {
   const ComponentLibrary({super.key});
+
   @override
   State<ComponentLibrary> createState() => _ComponentLibraryState();
+
 }
 
 class _ComponentLibraryState extends State<ComponentLibrary> {
   String query = '', category = 'All';
+
   @override
   Widget build(BuildContext context) {
     final types = componentNames.keys
@@ -23,6 +26,7 @@ class _ComponentLibraryState extends State<ComponentLibrary> {
         )
         .toList();
     final scale = MediaQuery.textScalerOf(context).scale(1);
+
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(
@@ -115,6 +119,28 @@ class _ComponentLibraryState extends State<ComponentLibrary> {
                 ),
               ),
               const SizedBox(height: 12),
+              if (category == 'Sources' || query.toLowerCase().startsWith('ac'))
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final option in [
+                        'AC voltage',
+                        'AC current',
+                        'VCC',
+                        'VEE',
+                        'VDD',
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6, bottom: 8),
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(context, option),
+                            child: Text(option),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: types.isEmpty
                     ? const Center(
@@ -135,10 +161,15 @@ class _ComponentLibraryState extends State<ComponentLibrary> {
                         itemBuilder: (context, index) {
                           final type = types[index];
                           return Material(
-                            color: panel,
+                            color: Color.alphaBlend(
+                              partColor(type).withValues(alpha: .05),
+                              panel,
+                            ),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
-                              side: const BorderSide(color: edge),
+                              side: BorderSide(
+                                color: partColor(type).withValues(alpha: .18),
+                              ),
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
@@ -153,12 +184,12 @@ class _ComponentLibraryState extends State<ComponentLibrary> {
                                       children: [
                                         SymbolPreview(
                                           type,
-                                          size: 38,
+                                          size: 43,
                                           color: partColor(type),
                                         ),
                                         const Spacer(),
                                         Text(
-                                          '${pinCount(type)}P',
+                                          '${pinCount(type)} PIN',
                                           style: technical(size: 8),
                                         ),
                                       ],
@@ -212,4 +243,5 @@ class _ComponentLibraryState extends State<ComponentLibrary> {
       ),
     );
   }
+
 }

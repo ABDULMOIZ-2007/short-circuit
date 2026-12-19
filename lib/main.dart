@@ -1,3 +1,11 @@
+import 'scope.dart';
+import 'qwen.dart';
+import 'live.dart';
+import 'inline_assist.dart';
+import 'assistant.dart' show Proposal, Data;
+import 'gemini.dart';
+import 'diagnosis.dart';
+import 'lab.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,6 +23,8 @@ import 'component_library.dart';
 import 'current_flow.dart';
 import 'design_system.dart';
 
+part 'workspace_tools.dart';
+
 Future<Map<String, dynamic>> dispatchNative(Map<String, dynamic> data) =>
     Isolate.run(() => executeNative(data));
 
@@ -25,6 +35,12 @@ void main() {
 
 const exampleCatalog = <String, List<String>>{
   'divider': ['Voltage divider', '12 V · 1 kΩ + 2 kΩ', 'resistor'],
+  'junction': [
+    'Two-source junction',
+    '12 V and 6 V · 4 Ω, 12 Ω, 6 Ω',
+    'voltage',
+  ],
+  'ac': ['AC voltage divider', '5 V peak · 1 kHz · 3 cycles', 'voltage'],
   'parallel': ['Parallel branches', 'Two paths for current', 'resistor'],
   'rc': ['RC charging', 'Capacitor step response', 'capacitor'],
   'rl': ['RL step response', 'Watch inductor current rise', 'inductor'],
@@ -36,6 +52,38 @@ const exampleCatalog = <String, List<String>>{
     'Edit the wiper position',
     'potentiometer',
   ],
+  'half': ['Half-wave rectifier', '50 Hz · 10 V peak · 1 kΩ load', 'diode'],
+  'halfFilter': [
+    'Half-wave + filter',
+    '50 Hz · 10 V peak · 1 kΩ load · 47 µF',
+    'diode',
+  ],
+  'bridge': [
+    'Full-wave bridge rectifier',
+    '50 Hz · 10 V peak · 1 kΩ load',
+    'diode',
+  ],
+  'bridgeFilter': [
+    'Full-wave bridge + filter',
+    '50 Hz · 10 V peak · 1 kΩ load · 47 µF',
+    'diode',
+  ],
+  'centre': [
+    'Centre-tapped full-wave rectifier',
+    '50 Hz · 10 V peak · 1 kΩ load',
+    'diode',
+  ],
+  'ce': ['Common emitter', '5 kHz · 10 mV peak · β 100', 'npn'],
+  'cc': ['Emitter follower', '5 kHz · 10 mV peak · β 100', 'npn'],
+  'cb': ['Common base', '5 kHz · 10 mV peak · β 100', 'npn'],
+  'fixed': ['Fixed bias', '12 V · β 100', 'npn'],
+  'feedback': ['Collector feedback', '12 V · β 100', 'npn'],
+  'bias': ['Voltage-divider bias', '12 V · β 100', 'npn'],
+  'split': ['Dual-rail bias', '+12 V / −5 V · β 100', 'npn'],
+  'negClip': ['Negative clipper', '1 kHz · 5 V peak', 'diode'],
+  'posClip': ['Positive clipper', '1 kHz · 5 V peak', 'diode'],
+  'negClamp': ['Negative clamper', '1 kHz · 5 V peak', 'diode'],
+  'posClamp': ['Positive clamper', '1 kHz · 5 V peak', 'diode'],
   'npn': ['NPN transistor', 'Base current controls collector current', 'npn'],
 };
 
@@ -72,7 +120,7 @@ ThemeData shortCircuitTheme() => ThemeData(
     style: FilledButton.styleFrom(
       backgroundColor: accent,
       foregroundColor: canvasDark,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       textStyle: const TextStyle(
         fontFamily: 'SpaceGrotesk',
         fontWeight: FontWeight.w700,
@@ -83,7 +131,7 @@ ThemeData shortCircuitTheme() => ThemeData(
     style: OutlinedButton.styleFrom(
       foregroundColor: softWhite,
       side: const BorderSide(color: edge),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
     ),
   ),
   textButtonTheme: TextButtonThemeData(
@@ -98,15 +146,15 @@ ThemeData shortCircuitTheme() => ThemeData(
     labelStyle: const TextStyle(color: muted, fontSize: 13),
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
     border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(8),
       borderSide: const BorderSide(color: edge),
     ),
     enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(8),
       borderSide: const BorderSide(color: edge),
     ),
     focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(8),
       borderSide: const BorderSide(color: accent),
     ),
   ),
@@ -115,6 +163,7 @@ ThemeData shortCircuitTheme() => ThemeData(
 
 class ShortCircuitApp extends StatelessWidget {
   const ShortCircuitApp({super.key});
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Short Circuit',
@@ -122,19 +171,28 @@ class ShortCircuitApp extends StatelessWidget {
     theme: shortCircuitTheme(),
     home: const Workbench(),
   );
+
 }
 
 class Workbench extends StatefulWidget {
-  const Workbench({super.key, this.nativeRequest, this.projectDirectory});
+  const Workbench({
+    super.key,
+    this.nativeRequest,
+    this.projectDirectory,
+    this.assistant,
+  });
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
   nativeRequest;
   final String? projectDirectory;
+  final Gemini? assistant;
+
   @override
   State<Workbench> createState() => _WorkbenchState();
+
 }
 
 class _WorkbenchState extends State<Workbench>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   Map<String, dynamic> project = {
     'schema': 1,
     'id': 'untitled',
@@ -142,15 +200,19 @@ class _WorkbenchState extends State<Workbench>
     'components': <dynamic>[],
     'wires': <dynamic>[],
   };
+
   final undo = <Map<String, dynamic>>[], redo = <Map<String, dynamic>>[];
   final transform = TransformationController();
   Map<String, dynamic>? result, transient;
+
   String? selected, wireStart, dragId;
   int? selectedWire;
   String tool = 'select', analysis = 'simulate', error = '', directory = '';
   bool busy = false, ready = false, dirty = false, dragMoved = false;
+
   Map<String, dynamic>? dragBefore;
   Offset? dragStart, componentStart;
+
   final duration = TextEditingController(text: '50');
   Future<void> pending = Future<void>.value();
   Size? previousCanvasSize;
@@ -158,23 +220,33 @@ class _WorkbenchState extends State<Workbench>
   Timer? checkpointTimer;
   late final AnimationController flowClock;
   bool flowPlaying = true, appActive = true, reducedMotion = false;
+
   bool shelfLoading = false;
   List<Map<String, dynamic>> savedProjects = [];
   String shelfError = '';
+
   String? chartComponent;
+  bool allReadings = false, splitScope = false, probing = false;
+  String? nodeProbe;
+  int sampleSteps = 200;
   String chartMetric = 'voltage';
   double flowSpeed = 1;
-  bool lightCanvas = false, wireDragging = false, wireMoved = false;
+  bool dayMode = false;
+
+  bool lightCanvas = false, wireDragging = false, wasWiring = false;
   Offset? wirePreview, lastDoubleTap;
   final pointers = <int>{};
+
   String get observedCapacitor {
     final eligible = componentsOf(
       project,
     ).where((c) => c['type'] != 'ground').toList();
+
     if (eligible.any((c) => c['id'] == chartComponent)) return chartComponent!;
     final reactive = eligible.where(
       (c) => ['capacitor', 'inductor'].contains(c['type']),
     );
+
     return (reactive.isNotEmpty ? reactive.first : eligible.first)['id']
         as String;
   }
@@ -197,6 +269,166 @@ class _WorkbenchState extends State<Workbench>
     syncFlowAnimation();
   }
 
+  int get sampleIndex =>
+      (flowClock.value * ((transient!['samples'] as List).length - 1)).round();
+
+  Data? get playbackFrame =>
+      transient == null ? result : transient!['samples'][sampleIndex] as Data;
+
+  // Waveform display and playback
+  Widget waveform(bool split) {
+    final samples = (transient!['samples'] as List).cast<Data>();
+    final valid =
+        nodeProbe != null && samples.first['nodeVoltages']?[nodeProbe] != null;
+    return ScopeView(
+      samples,
+      valid ? nodeProbe! : observedCapacitor,
+      valid ? 'voltage' : chartMetric,
+      key: ObjectKey(transient),
+      reference: valid && nodeProbe == project['output']
+          ? transient!['sourceId']
+          : null,
+      initialSpan:
+          valid &&
+              nodeProbe == project['output'] &&
+              componentsOf(project).any((c) => c['hz'] == 5000) &&
+              samples.length == 901
+          ? 1 / 9
+          : 1,
+      clock: split ? flowClock : null,
+      close: split
+          ? () => setState(() {
+              splitScope = false;
+              probing = false;
+            })
+          : null,
+      seek: (v) {
+        if (flowPlaying) toggleCurrentFlow();
+        flowClock.value = v;
+      },
+      changed: (id, m) {
+        chartComponent = id.split(':').first;
+        nodeProbe = id.contains(':') ? id : null;
+        chartMetric = m;
+      },
+    );
+  }
+
+  Widget scopePlayback() => AnimatedBuilder(
+    animation: flowClock,
+    builder: (context, _) {
+      final frames = (transient!['samples'] as List).cast<Data>();
+      final i = sampleIndex;
+      final id = observedCapacitor;
+      final seconds = (transient!['duration'] as num) * i / (frames.length - 1);
+
+      return Row(
+        children: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Probe a node or component',
+            onPressed: () => setState(() {
+              tool = 'select';
+              wireStart = null;
+              probing = !probing;
+              splitScope = probing;
+            }),
+            icon: Icon(
+              Icons.my_location,
+              size: 18,
+              color: probing ? accent : muted,
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Split waveform view',
+            onPressed: () => setState(() {
+              splitScope = !splitScope;
+              probing = false;
+            }),
+            icon: const Icon(Icons.stacked_line_chart, size: 18),
+          ),
+
+          IconButton(
+            key: const ValueKey('ac-pause'),
+            tooltip: flowPlaying ? 'Pause waveform' : 'Play waveform',
+            onPressed: toggleCurrentFlow,
+            icon: Icon(
+              flowPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: accent,
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => navigate(1),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$id · ${chartMetric.toUpperCase()}',
+                          overflow: TextOverflow.ellipsis,
+                          style: technical(size: 10, color: softWhite),
+                        ),
+                      ),
+                      Text(
+                        engineering(seconds, 's'),
+                        style: technical(size: 10, color: accent),
+                      ),
+                    ],
+                  ),
+                  LayoutBuilder(
+                    builder: (context, box) {
+                      void seek(Offset at) {
+                        if (flowPlaying) toggleCurrentFlow();
+                        flowClock.value = (at.dx / box.maxWidth).clamp(
+                          0.0,
+                          1.0,
+                        );
+                      }
+
+                      return GestureDetector(
+                        onHorizontalDragStart: (d) => seek(d.localPosition),
+                        onHorizontalDragUpdate: (d) => seek(d.localPosition),
+                        child: CustomPaint(
+                          size: const Size(double.infinity, 35),
+                          painter: ScopeStrip(
+                            frames,
+                            id,
+                            chartMetric,
+                            index: i,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 4),
+                ],
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => setFlowSpeed(
+              flowSpeed == 1
+                  ? 0.5
+                  : flowSpeed == .5
+                  ? 0.25
+                  : 1,
+            ),
+            child: Text(
+              '${flowSpeed == 1 ? "1" : flowSpeed}×',
+              style: technical(size: 11, color: accent),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
   void syncFlowAnimation() {
     final hasCurrent = (result?['components'] as List? ?? []).any(
       (row) =>
@@ -206,14 +438,14 @@ class _WorkbenchState extends State<Workbench>
           ),
     );
     final animate =
-        hasCurrent &&
+        (transient != null || hasCurrent) &&
         mounted &&
         appActive &&
         screen == 0 &&
         result != null &&
         flowPlaying &&
         !busy &&
-        !reducedMotion;
+        (!reducedMotion || transient != null);
     if (animate && !flowClock.isAnimating) {
       flowClock.repeat();
     }
@@ -234,7 +466,46 @@ class _WorkbenchState extends State<Workbench>
     syncFlowAnimation();
   }
 
+  bool qwenInstalled = false;
+
+  void syncSourceMode() {
+    nodeProbe = null;
+    final hz = componentsOf(
+      project,
+    ).fold<double>(0, (v, c) => math.max(v, (c['hz'] as num? ?? 0).toDouble()));
+
+    if (hz > 0) {
+      analysis = 'transient';
+      final demo = (project['output'] ?? '').toString().isNotEmpty;
+      sampleSteps = demo ? 900 : 200;
+      duration.text = ((demo ? (hz == 5000 ? 36000 : 5000) : 3000) / hz)
+          .toStringAsPrecision(6);
+      chartComponent = componentsOf(
+        project,
+      ).firstWhere((c) => c['hz'] == hz)['id'];
+      nodeProbe = demo ? project['output'] : null;
+      chartMetric = 'voltage';
+
+      if (componentsOf(
+        project,
+      ).any((c) => c['id'] == chartComponent && c['type'] == 'current')) {
+        chartMetric = 'current';
+      }
+    }
+  }
+
+  // Startup, recovery and native requests
+  Future<void> checkModel() async {
+    if (!Platform.isAndroid) return;
+    final file = await modelFile();
+    final ok = await file.exists() && await file.length() == modelBytes;
+
+    if (mounted) setState(() => qwenInstalled = ok);
+  }
+
   Future<void> initialize() async {
+    unawaited(checkModel());
+
     try {
       if (widget.projectDirectory != null) {
         directory = widget.projectDirectory!;
@@ -247,6 +518,7 @@ class _WorkbenchState extends State<Workbench>
           jsonDecode(await rootBundle.loadString('examples/divider.sc.json'))
               as Map<String, dynamic>;
       var recovered = false;
+
       try {
         final last = await request({'op': 'restore'});
         if (last['project'] is Map<String, dynamic>) {
@@ -260,9 +532,16 @@ class _WorkbenchState extends State<Workbench>
       setState(() {
         project = data;
         selected = null;
+        syncSourceMode();
         dirty = recovered;
         ready = true;
       });
+
+      if (!recovered && widget.projectDirectory == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && inspectCircuit(project) == null) run();
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -277,7 +556,10 @@ class _WorkbenchState extends State<Workbench>
   void dispose() {
     checkpointTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    reveal.dispose();
+    ai.begin("");
     flowClock.dispose();
+    question.dispose();
     duration.dispose();
     transform.dispose();
     super.dispose();
@@ -287,6 +569,7 @@ class _WorkbenchState extends State<Workbench>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     appActive = state == AppLifecycleState.resumed;
     syncFlowAnimation();
+
     if (state != AppLifecycleState.resumed && ready) {
       checkpointTimer?.cancel();
       checkpoint();
@@ -295,6 +578,7 @@ class _WorkbenchState extends State<Workbench>
 
   Future<void> checkpoint() async {
     if (!ready || directory.isEmpty) return;
+
     try {
       await request({
         'op': 'checkpoint',
@@ -320,7 +604,393 @@ class _WorkbenchState extends State<Workbench>
           : dispatchNative(data),
     );
     pending = future.then<void>((_) {}, onError: (Object e, StackTrace s) {});
+
     return future;
+  }
+
+  late final ai = widget.assistant ?? Gemini();
+
+  void refreshDock(VoidCallback update) => setState(update);
+
+  Uint8List? attachment, referencePhoto;
+  String? referenceId;
+
+  // Photo import and assistant commands
+  void editPhoto() {
+    final photo = attachment;
+
+    if (photo == null || busy || asking) return;
+    final draft =
+        preview?.project ??
+        <String, dynamic>{
+          'schema': 1,
+          'id': 'p-${DateTime.now().microsecondsSinceEpoch}',
+          'title': 'Manual trace',
+          'components': <dynamic>[],
+          'wires': <dynamic>[],
+        };
+    final message = preview == null
+        ? 'No scan returned. Draw manually using Photo.'
+        : preview!.runAfter
+        ? 'Draft opened. Double-tap a part to edit.'
+        : preview!.text;
+    mutate(() {
+      referencePhoto = photo;
+      referenceId = draft['id'];
+      project = draft;
+      selected = null;
+      selectedWire = null;
+      wireStart = null;
+      wirePreview = null;
+      tool = 'select';
+      screen = 0;
+      assisting = false;
+      presenting = false;
+      analysis = 'simulate';
+      syncSourceMode();
+      previousCanvasSize = null;
+    });
+    toast(message);
+  }
+
+  bool presenting = false;
+  bool photoAccepted = false;
+  late final reveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1450),
+    value: 1,
+  );
+  final question = TextEditingController();
+  bool assisting = false, asking = false, justApplied = false;
+  int questionId = 0;
+  String reply = '';
+  Proposal? preview;
+  String? followUp;
+
+  void resetAssist() {
+    attachment = null;
+    photoAccepted = false;
+    questionId++;
+    followUp = null;
+    preview = null;
+    reply = '';
+    justApplied = false;
+    asking = false;
+  }
+
+  void showAssist([bool open = true]) {
+    if (!open) question.clear();
+    FocusScope.of(context).unfocus();
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    setState(() {
+      resetAssist();
+      assisting = open;
+
+      if (open) {
+        probing = false;
+        splitScope = false;
+        screen = 0;
+        tool = 'select';
+        wireStart = null;
+        wirePreview = null;
+      }
+      previousCanvasSize = null;
+    });
+    syncFlowAnimation();
+  }
+
+  Future<Proposal> offlineAnswer(String command) async {
+    try {
+      final output = await askQwen(
+        command,
+        copyProject(project),
+        selected,
+        ai.turns,
+      );
+
+      if (output == null || output.isEmpty) return await local(command);
+
+      if (!output.startsWith('CMD:')) return Proposal(output);
+      final edit = output.substring(4).trim();
+
+      if (edit.contains('\n') || edit.length > 200) {
+        return Proposal('Try one change at a time.');
+      }
+      final proposal = await local(directValueCommand(edit) ?? edit);
+
+      return Proposal(
+        'Qwen · $edit\n${proposal.text}',
+        proposal.project,
+        false,
+        proposal.runAfter,
+        proposal.focus,
+      );
+    } catch (_) {
+      final fallback = await local(command);
+
+      return Proposal(
+        'Qwen unavailable · ${fallback.text}',
+        fallback.project,
+        false,
+        fallback.runAfter,
+        fallback.focus,
+      );
+    }
+  }
+
+  Future<void> sendQuestion(String raw, {bool quick = false}) async {
+    if (busy || asking || preview != null) return;
+    final photo = attachment;
+
+    if (photo != null && !ai.enabled) {
+      await connection();
+
+      if (!mounted || !ai.enabled) return;
+    }
+    if (raw.trim().isEmpty && photo != null) {
+      raw =
+          'Reconstruct the attached schematic. Check polarity, labels and junctions.';
+    }
+    if (raw.trim().isEmpty) return;
+
+    if (raw.trim().toLowerCase() == 'undo' && photo == null) {
+      history(true);
+      return;
+    }
+    if (!assisting) showAssist();
+    FocusScope.of(context).unfocus();
+    question.clear();
+    final ticket = ++questionId;
+    setState(() {
+      asking = true;
+      reply = '';
+    });
+
+    try {
+      final continuation =
+          followUp != null &&
+          RegExp(
+            r'^(?:in )?(?:series|parallel|[a-z]+\d+|(?:an? )?(?:led|diode|resistor|switch|'
+            r'capacitor|inductor)|[\d.]+\s*[a-zΩµμ]*)(?: please)?[.!]?$',
+            caseSensitive: false,
+          ).hasMatch(raw.trim());
+      final command = continuation ? '$followUp ${raw.trim()}' : raw;
+      followUp = null;
+      final direct = photo == null ? directValueCommand(command) : null;
+      final simple =
+          command.trim().toLowerCase().startsWith('what if ') ||
+          direct != null ||
+          quick ||
+          RegExp(
+                r'^(?:(?:fix it|repair|explain this circuit|read|what if i double the '
+                r'supply)|(?:open|close|double|halve|remove|delete|read) (?:it|[a-z]+\d+)|'
+                r'(?:add|replace|connect|disconnect|wire|change) [^?]{1,76}|(?:build |make '
+                r')?\d+ parallel branches? .+)$',
+                caseSensitive: false,
+              ).hasMatch(command.trim()) &&
+              !RegExp(
+                r'\b(why|explain why|unless|if|instead|so that)\b',
+                caseSensitive: false,
+              ).hasMatch(command);
+      final sine = RegExp(
+        r'\bac\b|\bsine|\bsinus|[km]?hz\b|\bphase\b|\bvpp\b|\boffset\b',
+        caseSensitive: false,
+      ).hasMatch(command);
+      final sourceProposal = photo == null && sine
+          ? editSine(command, project, selected)
+          : null;
+      final cloud =
+          photo != null ||
+          (ai.enabled && (!simple || sine) && sourceProposal == null);
+      Proposal answer;
+
+      if (sourceProposal != null) {
+        answer = sourceProposal;
+      } else if (cloud) {
+        try {
+          answer = await ai.ask(
+            command,
+            copyProject(project),
+            selected,
+            request,
+            image: photo,
+            cancelled: () => !mounted || ticket != questionId,
+            status: (message) {
+              if (mounted && ticket == questionId) {
+                setState(() => reply = message);
+              }
+            },
+          );
+        } on FormatException catch (e) {
+          if (mounted && ticket == questionId) question.text = raw;
+          answer = Proposal('${e.message} Drawing unchanged.');
+        } on TimeoutException {
+          if (mounted && ticket == questionId) question.text = raw;
+          answer = Proposal(
+            'Gemini timed out. Your drawing is unchanged. Retry with a cropped image.',
+          );
+        } on IOException {
+          if (!mounted || ticket != questionId) return;
+          question.text = raw;
+          if (photo == null) {
+            final fallback = await offlineAnswer(command);
+            answer = Proposal(
+              'Offline · ${fallback.text}',
+              fallback.project,
+              false,
+              fallback.runAfter,
+              fallback.focus,
+            );
+          } else {
+            answer = Proposal(
+              'Image recognition requires internet. Reconnect and retry.',
+            );
+          }
+        } catch (_) {
+          if (mounted && ticket == questionId) question.text = raw;
+          answer = Proposal(
+            'Gemini could not connect. Check your connection and retry.',
+          );
+        }
+      } else {
+        answer = simple
+            ? await local(direct ?? command)
+            : await offlineAnswer(command);
+      }
+      if (!mounted || ticket != questionId) return;
+      ai.remember(project['id'], raw, answer.text);
+      photoAccepted = false;
+      setState(() {
+        asking = false;
+        reply = answer.text;
+        followUp = answer.followUp;
+        if (answer.project != null) {
+          preview = answer;
+          previousCanvasSize = null;
+        }
+      });
+
+      if (answer.project != null) {
+        if (!reducedMotion) reveal.forward(from: 0);
+        if (!cloud &&
+            (answer.repaired ||
+                (presenting && quick && !raw.startsWith('what if')))) {
+          await commitPreview();
+        }
+      }
+    } catch (e) {
+      if (mounted && ticket == questionId) {
+        setState(() {
+          asking = false;
+          reply = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> commitPreview() async {
+    final answer = preview;
+    final data = answer?.project;
+
+    if (data == null || busy || attachment != null && !photoAccepted) return;
+    final previous = project['id'];
+    final turn = ai.turns.lastOrNull;
+    mutate(() {
+      if (data['id'] != project['id'] ||
+          !componentsOf(data).any((c) => c['id'] == selected)) {
+        selected = null;
+      }
+      if (answer?.focus != null) selected = answer!.focus;
+      project = data;
+      selectedWire = null;
+      analysis = 'simulate';
+      syncSourceMode();
+      previousCanvasSize = null;
+    });
+
+    if (previous != project['id'] && turn != null) {
+      ai.remember(project['id'], turn['request'], answer!.text);
+    }
+    if (!reducedMotion) reveal.forward(from: 0);
+    setState(() {
+      justApplied = true;
+      reply = answer!.repaired
+          ? answer.text
+          : 'Applied · ${answer.text.split("\n").take(2).join("\n")}';
+    });
+
+    if (answer!.runAfter) {
+      await run();
+    } else {
+      if (presenting || inspectCircuit(project) != null) {
+        setState(() {
+          reply =
+              inspectCircuit(project)?.description ??
+              'Continue wiring in the editor.';
+        });
+      } else {
+        showAssist(false);
+        toast('Applied. Continue wiring or use Undo.');
+      }
+    }
+  }
+
+  void togglePresentation() {
+    if (busy || asking) return;
+    setState(() {
+      presenting = !presenting;
+      screen = 0;
+      assisting = presenting || preview != null;
+      previousCanvasSize = null;
+      tool = 'select';
+    });
+
+    if (presenting && !reducedMotion) reveal.forward(from: 0);
+
+    if (presenting &&
+        result == null &&
+        preview == null &&
+        inspectCircuit(project) == null &&
+        componentsOf(project).isNotEmpty) {
+      run();
+    }
+    syncFlowAnimation();
+  }
+
+  double? heatRating;
+
+  Future<void> openLab() async {
+    final choice = await Navigator.push<(Map<String, dynamic>, double?)>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Lab(
+          copyProject(project),
+          request,
+          lightCanvas,
+          dayMode: dayMode,
+          initialRating: heatRating,
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    mutate(() {
+      project = choice.$1;
+      heatRating = choice.$2;
+      previousCanvasSize = null;
+      selected = null;
+      selectedWire = null;
+      wireStart = null;
+      screen = 0;
+      analysis = 'simulate';
+      syncSourceMode();
+    });
+
+    if (componentsOf(project).isNotEmpty && inspectCircuit(project) == null) {
+      await run();
+    } else {
+      showAssist(false);
+    }
   }
 
   void toast(String text) {
@@ -330,16 +1000,22 @@ class _WorkbenchState extends State<Workbench>
     );
   }
 
+  // Edit history and component operations
   void snapshot() {
     undo.add(copyProject(project));
+
     if (undo.length > 60) undo.removeAt(0);
     redo.clear();
   }
 
   void clearResults() {
+    resetAssist();
+    question.clear();
     flowClock.stop();
     result = null;
     transient = null;
+    probing = false;
+    splitScope = false;
     error = '';
     dirty = true;
     scheduleCheckpoint();
@@ -349,7 +1025,10 @@ class _WorkbenchState extends State<Workbench>
     if (busy) return;
     setState(() {
       snapshot();
+      final oldId = project["id"];
       action();
+
+      if (project["id"] != oldId) ai.forget();
       clearResults();
     });
   }
@@ -373,10 +1052,28 @@ class _WorkbenchState extends State<Workbench>
       selectedWire = null;
       wireStart = null;
       analysis = ['rc', 'rl'].contains(name) ? 'transient' : 'simulate';
+      duration.text = '50';
+      sampleSteps = 200;
+      nodeProbe = null;
+      syncSourceMode();
     });
   }
 
   void add(String type) {
+    final option = type;
+    final rail = ['VCC', 'VEE', 'VDD'].contains(type);
+    final ac = type.startsWith('AC ');
+
+    if (ac || rail) type = option == 'AC current' ? 'current' : 'voltage';
+    final ground = componentsOf(
+      project,
+    ).where((c) => c['type'] == 'ground').firstOrNull;
+
+    if (rail && ground == null && componentsOf(project).length >= 127) {
+      toast('No room for the rail reference.');
+      return;
+    }
+
     if (componentsOf(project).length >= 128) {
       toast('Limit: 128 components.');
       return;
@@ -387,28 +1084,78 @@ class _WorkbenchState extends State<Workbench>
     while (componentsOf(project).any((c) => c['id'] == '${prefix[type]}$n')) {
       n++;
     }
-    final id = '${prefix[type]}$n', count = componentsOf(project).length;
+    final id = '${prefix[type]}$n';
     final viewport = previousCanvasSize ?? const Size(720, 440);
     final center = transform.toScene(
       Offset(viewport.width / 2, viewport.height / 2),
     );
+    var pos = Offset(
+      (center.dx / 24).round() * 24.0,
+      (center.dy / 24).round() * 24.0,
+    );
+    final base = pos;
+
+    for (int k = 0; k < 300; k++) {
+      if (!componentsOf(project).any(
+        (c) => (c['x'] - pos.dx).abs() < 140 && (c['y'] - pos.dy).abs() < 140,
+      )) {
+        break;
+      }
+      final t = k * 2.4, r = 6 * math.sqrt(k + 1);
+      pos =
+          base +
+          Offset(
+            (r * math.cos(t)).round() * 24.0,
+            (r * math.sin(t)).round() * 24.0,
+          );
+    }
     mutate(() {
       componentsOf(project).add({
         'id': id,
-        'label': type == 'ground' ? 'GND' : id,
+        'label': rail
+            ? option
+            : type == 'ground'
+            ? 'GND'
+            : id,
         'type': type,
-        'value': values[type],
+        'value': rail
+            ? (option == 'VEE'
+                  ? -5
+                  : option == 'VCC'
+                  ? 12
+                  : 5)
+            : ac
+            ? (type == 'current' ? 0.001 : 5)
+            : values[type],
+        if (ac) ...{'hz': 1000.0, 'phase': 0.0, 'offset': 0.0},
+        if (rail) 'rail': true,
         if (type == 'potentiometer') 'setting': .5,
-        'x': ((center.dx / 24).round() * 24 + (count % 3) * 24).clamp(
-          48,
-          worldWidth - 48,
-        ),
-        'y': ((center.dy / 24).round() * 24 + (count % 3) * 24).clamp(
-          48,
-          worldHeight - 48,
-        ),
-        'rotation': type == 'voltage' || type == 'current' ? 90 : 0,
+        'x': pos.dx,
+        'y': pos.dy,
+        'rotation': rail && option != 'VEE'
+            ? 270
+            : type == 'voltage' || type == 'current'
+            ? 90
+            : 0,
       });
+
+      if (rail) {
+        if (ground == null) {
+          componentsOf(project).add({
+            'id': 'G1',
+            'label': 'GND',
+            'value': 0,
+            'type': 'ground',
+            'x': pos.dx - 192,
+            'y': pos.dy + 192,
+            'rotation': 0,
+          });
+        }
+        wiresOf(
+          project,
+        ).add({'from': '$id:1', 'to': "${ground?['id'] ?? 'G1'}:0"});
+      }
+      if (ac) syncSourceMode();
       selected = id;
       selectedWire = null;
       tool = 'select';
@@ -437,33 +1184,40 @@ class _WorkbenchState extends State<Workbench>
 
   void rotate() {
     final c = selectedComponent;
+
     if (c == null || c['type'] == 'ground') return;
     mutate(() => c['rotation'] = ((c['rotation'] as num? ?? 0) + 90) % 360);
   }
 
   void duplicate() {
     final c = selectedComponent;
+
     if (c == null) return;
     final data = Map<String, dynamic>.from(c);
     add(c['type'] as String);
     final copy = selectedComponent;
+
     if (copy == null) return;
     setState(() {
       final id = copy['id'];
       copy.addAll(data);
       copy['id'] = id;
       copy['label'] = id;
-      copy['x'] = math.min(worldWidth - 48, (data['x'] as num) + 72);
-      copy['y'] = math.min(worldHeight - 48, (data['y'] as num) + 72);
+      copy['x'] = (data['x'] as num) + 144;
+      copy['y'] = (data['y'] as num) + 144;
     });
   }
 
   void history(bool back) {
     final source = back ? undo : redo, target = back ? redo : undo;
+
     if (source.isEmpty) return;
     setState(() {
       target.add(copyProject(project));
+      ai.forget();
       project = source.removeLast();
+      syncSourceMode();
+      previousCanvasSize = null;
       selected = null;
       selectedWire = null;
       wireStart = null;
@@ -471,6 +1225,7 @@ class _WorkbenchState extends State<Workbench>
     });
   }
 
+  // Simulation and project files
   Future<void> run() async {
     if (busy) return;
     setState(() {
@@ -478,8 +1233,10 @@ class _WorkbenchState extends State<Workbench>
       error = '';
     });
     syncFlowAnimation();
+
     try {
       final ms = double.tryParse(duration.text);
+
       if (analysis == 'transient' &&
           (ms == null || !ms.isFinite || ms <= 0 || ms > 3600000)) {
         throw const FormatException(
@@ -490,24 +1247,55 @@ class _WorkbenchState extends State<Workbench>
         'op': analysis,
         'project': copyProject(project),
         'duration': (ms ?? 50) / 1000,
-        'steps': 200,
+        'steps': sampleSteps,
       });
+
       if (!mounted) return;
       setState(() {
         transient = analysis == 'transient'
             ? response['result'] as Map<String, dynamic>
             : null;
+        if (result == null) previousCanvasSize = null;
+        if (transient != null) {
+          flowClock.value = 0;
+          flowPlaying = !reducedMotion;
+          previousCanvasSize = null;
+        }
         result = transient == null
             ? response['result'] as Map<String, dynamic>
             : (transient!['samples'] as List).last as Map<String, dynamic>;
       });
+      final finding = inspectCircuit(project);
+
+      if (!assisting && finding != null && analysis == 'simulate') {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(finding.description),
+              action: SnackBarAction(label: 'Inspect', onPressed: showAssist),
+            ),
+          );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           error = e.toString();
-          screen = 1;
+          if (analysis == 'simulate' &&
+              inspectCircuit(project) != null &&
+              componentsOf(project).isNotEmpty) {
+            assisting = true;
+            screen = 0;
+            tool = 'select';
+            wireStart = null;
+            reply = '';
+          } else {
+            screen = 1;
+          }
           result = null;
           transient = null;
+          probing = false;
+          splitScope = false;
         });
       }
     } finally {
@@ -530,18 +1318,22 @@ class _WorkbenchState extends State<Workbench>
         maxLength: 80,
       ),
     );
+
     if (name == null || name.isEmpty || !mounted) return;
     setState(() {
       project['title'] = name;
       dirty = true;
+
       if (!(project['id'] as String).startsWith('p-')) {
         project['id'] = 'p-${DateTime.now().millisecondsSinceEpoch}';
       }
     });
     scheduleCheckpoint();
     final savedRevision = revision;
+
     try {
       await request({'op': 'save', 'project': copyProject(project)});
+
       if (mounted) {
         if (revision == savedRevision) setState(() => dirty = false);
         await checkpoint();
@@ -588,8 +1380,10 @@ class _WorkbenchState extends State<Workbench>
         ],
       ),
     );
+
     if (key != null) {
       await loadExample(key);
+
       if (mounted) navigate(0);
     }
   }
@@ -600,7 +1394,8 @@ class _WorkbenchState extends State<Workbench>
       builder: (ctx) => AlertDialog(
         title: const Text('Start a new circuit?'),
         content: const Text(
-          'Save or export your current work first if you want to keep it. You can return to it with Undo.',
+          'Save or export your current work first if you want to keep it. You can return to '
+          'it with Undo.',
         ),
         actions: [
           TextButton(
@@ -614,10 +1409,12 @@ class _WorkbenchState extends State<Workbench>
         ],
       ),
     );
+
     if (yes == true) {
       mutate(() {
         screen = 0;
         analysis = 'simulate';
+        syncSourceMode();
         previousCanvasSize = null;
         project = {
           'schema': 1,
@@ -676,12 +1473,17 @@ class _WorkbenchState extends State<Workbench>
         maxLines: 10,
       ),
     );
+
     if (text == null) return;
+
     try {
       if (text.length > 2097152) {
         throw const FormatException('Project exceeds 2 MB.');
       }
       final data = jsonDecode(text) as Map<String, dynamic>;
+
+      if (data['output'] is! String) data.remove('output');
+
       if (data['schema'] != 1 ||
           data['title'] is! String ||
           data['id'] is! String ||
@@ -691,6 +1493,7 @@ class _WorkbenchState extends State<Workbench>
         throw const FormatException('Invalid project.');
       }
       final terminals = <String>{}, ids = <String>{};
+
       for (final c in componentsOf(data)) {
         if (!componentNames.containsKey(c['type']) ||
             c['id'] is! String ||
@@ -709,8 +1512,16 @@ class _WorkbenchState extends State<Workbench>
         if ((c['rotation'] as num) % 90 != 0) {
           throw const FormatException('Rotation must be a multiple of 90.');
         }
-        c['x'] = (c['x'] as num).clamp(48, worldWidth - 48);
-        c['y'] = (c['y'] as num).clamp(48, worldHeight - 48);
+        for (final field in ['hz', 'phase', 'offset']) {
+          final v = c[field];
+          if (v == null) continue;
+          if (v is! num ||
+              !v.isFinite ||
+              v.abs() > (field == 'phase' ? 360 : 1e6) ||
+              field == 'hz' && v < 0) {
+            throw FormatException('Invalid $field');
+          }
+        }
         final invalidValue = validateComponentValue(
           c['type'] as String,
           (c['value'] as num).toDouble(),
@@ -738,6 +1549,7 @@ class _WorkbenchState extends State<Workbench>
       if (mounted) {
         mutate(() {
           project = data;
+          syncSourceMode();
           selected = null;
           selectedWire = null;
           wireStart = null;
@@ -754,13 +1566,23 @@ class _WorkbenchState extends State<Workbench>
       title: const Text('Editor help'),
       content: const SingleChildScrollView(
         child: Text(
-          '1. Tap + to open the component library. Search or filter 13 parts. A new part appears in the middle of your view.\n\n'
-          '2. Select moves parts. Double-tap a part to edit its value. Double-tap a switch to open or close it.\n\n'
-          '3. Use Wire to tap two pins or drag between them. In Select, tapping two pins also connects them. Wire crossings do not form junctions.\n\n'
-          '4. Pinch to zoom. Pan moves the view. + and − zoom around the centre; Fit brings your whole circuit into view.\n\n'
-          '5. Connect ground to the return path and tap Run. Results supports DC and transient analysis. Transient starts capacitors at 0 V and inductors at 0 A; sources turn on at t = 0.\n\n'
-          'Values accept SI prefixes: 4.7k = 4700 Ω, 10u = 10 µF, 10m = 10 mH. Potentiometers have A, B and wiper pins; transistors have C, E and B pins.\n\n'
-          'Save keeps a named project on this device. Draft recovery runs automatically. Projects contains nine starter circuits. JSON import/export uses the clipboard.',
+          '1. Tap + to open the component library. Search or filter 13 parts. A new part '
+          'appears in the middle of your view.\n\n'
+          '2. Select moves parts. Double-tap a part to edit its value. Double-tap a '
+          'switch to open or close it.\n\n'
+          '3. Use Wire to tap two pins or drag between them. In Select, tapping two pins '
+          'also connects them. Wire crossings do not form junctions.\n\n'
+          '4. Pinch to zoom. Pan moves the view. + and − zoom around the centre; Fit '
+          'brings your whole circuit into view.\n\n'
+          '5. Connect ground to the return path and tap Run. Results supports DC and '
+          'transient analysis. Transient starts capacitors at 0 V and inductors at 0 A; '
+          'sources turn on at t = 0.\n\n'
+          'Values accept SI prefixes: 4.7k = 4700 Ω, 10u = 10 µF, 10m = 10 mH. '
+          'Potentiometers have A, B and wiper pins; transistors have C, E and B pins.\n\n'
+          'Save keeps a named project on this device. Draft recovery runs automatically. '
+          'Projects includes an AC voltage divider. Double-tap a voltage or current '
+          'source to switch between DC and AC sine. JSON import/export uses the '
+          'clipboard.',
           style: TextStyle(height: 1.5),
         ),
       ),
@@ -772,11 +1594,15 @@ class _WorkbenchState extends State<Workbench>
       ],
     ),
   );
+
+  // Touch targets, dragging and wire connections
   String? hitPin(Offset p) {
     var nearest = (18 / transform.value.getMaxScaleOnAxis()).clamp(12.0, 28.0);
     String? terminal;
+
     for (final c in componentsOf(project).reversed) {
       for (int k = 0; k < pinCount(c['type'] as String); k++) {
+        if (k == 1 && isRail(project, c)) continue;
         final distance = (p - pinPosition(c, k)).distance;
         if (distance < nearest) {
           nearest = distance;
@@ -788,37 +1614,49 @@ class _WorkbenchState extends State<Workbench>
   }
 
   String? hitComponent(Offset p) {
+    var best = math.max(
+      56.0,
+      math.min(95.0, 22 / transform.value.getMaxScaleOnAxis()),
+    );
+    String? id;
+
     for (final c in componentsOf(project).reversed) {
-      if ((p - Offset((c['x'] as num).toDouble(), (c['y'] as num).toDouble()))
-              .distance <
-          56) {
-        return c['id'] as String;
+      final d = (p - partCenter(c)).distance;
+
+      if (d < best) {
+        id = c['id'];
+        best = d;
       }
     }
-    return null;
+    return id;
   }
 
   double segmentDistance(Offset p, Offset a, Offset b) {
     final d = b - a, l = d.distanceSquared;
+
     if (l == 0) return (p - a).distance;
     final t = (((p - a).dx * d.dx + (p - a).dy * d.dy) / l).clamp(0.0, 1.0);
+
     return (p - (a + d * t)).distance;
   }
 
   int? hitWire(Offset p) {
     final wires = wiresOf(project);
+
     for (int i = wires.length - 1; i >= 0; i--) {
       final w = wires[i],
           a = terminalPosition(project, w['from'] as String),
           b = terminalPosition(project, w['to'] as String);
       if (a == null || b == null) continue;
-      final corner = wireCorner(project, w['from'] as String, a, b);
-      if (math.min(
-            segmentDistance(p, a, corner),
-            segmentDistance(p, corner, b),
-          ) <
-          10) {
-        return i;
+
+      if (hiddenReturn(project, w)) continue;
+      final points = wirePath(project, w['from'], a, b);
+
+      for (var k = 1; k < points.length; k++) {
+        if (segmentDistance(p, points[k - 1], points[k]) <
+            10 / transform.value.getMaxScaleOnAxis()) {
+          return i;
+        }
       }
     }
     return null;
@@ -826,10 +1664,36 @@ class _WorkbenchState extends State<Workbench>
 
   void tapCanvas(TapUpDetails details) {
     if (busy) return;
-    final p = details.localPosition;
+    final p = transform.toScene(details.localPosition);
     final body = hitComponent(p);
+
+    if (assisting) {
+      if (preview == null && !asking && attachment == null) {
+        setState(() {
+          resetAssist();
+          selected = body;
+          selectedWire = null;
+        });
+      }
+      return;
+    }
+    if (probing && transient != null) {
+      final pin = hitPin(p);
+
+      if (pin != null || body != null) {
+        setState(() {
+          nodeProbe = pin;
+          chartComponent = (pin ?? body!).split(':').first;
+          chartMetric = pin == null ? 'current' : 'voltage';
+          probing = false;
+          splitScope = true;
+        });
+      }
+      return;
+    }
     if (tool == 'select' && body != null) {
       final c = componentsOf(project).firstWhere((c) => c['id'] == body);
+
       if ((p - Offset((c['x'] as num).toDouble(), (c['y'] as num).toDouble()))
               .distance <
           30) {
@@ -841,28 +1705,14 @@ class _WorkbenchState extends State<Workbench>
       }
     }
     final t = tool == 'pan' ? null : hitPin(p);
+
     if (tool == 'pan') return;
+
     if (t != null) {
-      if (wireStart != null && wireStart != t) {
-        final exists = wiresOf(project).any(
-          (w) =>
-              (w['from'] == wireStart && w['to'] == t) ||
-              (w['to'] == wireStart && w['from'] == t),
-        );
-        if (!exists) {
-          if (wiresOf(project).length >= 512) {
-            toast('Limit: 512 wires.');
-            return;
-          }
-          mutate(() => wiresOf(project).add({'from': wireStart, 'to': t}));
-        }
-        setState(() => wireStart = null);
-      } else {
-        setState(() {
-          wireStart = t;
-          tool = 'wire';
-        });
-      }
+      setState(() {
+        wireStart = t;
+        tool = 'wire';
+      });
     } else {
       setState(() {
         selected = hitComponent(p);
@@ -872,8 +1722,17 @@ class _WorkbenchState extends State<Workbench>
   }
 
   void startDrag(DragStartDetails d) {
-    if (busy || tool != 'select' || hitPin(d.localPosition) != null) return;
+    if (busy || probing || tool != 'select') return;
+    final pin = hitPin(d.localPosition);
+
+    if (pin != null &&
+        componentsOf(project).any(
+          (c) => c['id'] == pin.split(':').first && c['type'] != 'ground',
+        )) {
+      return;
+    }
     dragId = hitComponent(d.localPosition);
+
     if (dragId == null) return;
     final c = componentsOf(project).firstWhere((c) => c['id'] == dragId);
     dragBefore = copyProject(project);
@@ -889,13 +1748,17 @@ class _WorkbenchState extends State<Workbench>
   void updateDrag(DragUpdateDetails d) {
     if (dragId == null) return;
     final delta = d.localPosition - dragStart!;
-    if (delta.distance < 3 && !dragMoved) return;
+
+    if (delta.distance * transform.value.getMaxScaleOnAxis() < 5 &&
+        !dragMoved) {
+      return;
+    }
     dragMoved = true;
     final c = componentsOf(project).firstWhere((c) => c['id'] == dragId),
         p = componentStart! + delta;
     setState(() {
-      c['x'] = ((p.dx / 24).round() * 24).clamp(48, worldWidth - 48);
-      c['y'] = ((p.dy / 24).round() * 24).clamp(48, worldHeight - 48);
+      c['x'] = ((p.dx / 24).round() * 24);
+      c['y'] = ((p.dy / 24).round() * 24);
     });
   }
 
@@ -924,6 +1787,7 @@ class _WorkbenchState extends State<Workbench>
     constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
     icon: Icon(icon, size: 21, color: active ? accent : muted),
   );
+
   Widget box(Widget child) => Material(
     color: panel,
     shape: RoundedRectangleBorder(
@@ -933,9 +1797,11 @@ class _WorkbenchState extends State<Workbench>
     clipBehavior: Clip.antiAlias,
     child: child,
   );
+
   void fitCanvas(Size size) {
-    final parts = componentsOf(project);
+    final parts = componentsOf(preview?.project ?? project);
     double minX = 180, minY = 120, maxX = 820, maxY = 580;
+
     if (parts.isNotEmpty) {
       minX =
           parts.map((c) => (c['x'] as num).toDouble()).reduce(math.min) - 110;
@@ -944,11 +1810,20 @@ class _WorkbenchState extends State<Workbench>
       minY = parts.map((c) => (c['y'] as num).toDouble()).reduce(math.min) - 95;
       maxY = parts.map((c) => (c['y'] as num).toDouble()).reduce(math.max) + 95;
     }
+    final margin = transient != null && preview == null ? 40.0 : 0.0;
     final usable = Rect.fromLTWH(
       22,
-      45,
-      math.max(100, size.width - 44),
-      math.max(100, size.height - 150),
+      57,
+      math.max(100, size.width - 44 - margin),
+      math.max(
+        40,
+        size.height -
+            (assisting
+                ? 60
+                : result != null && size.height > 425
+                ? 293 + margin * .2
+                : 150),
+      ),
     );
     final scale = math
         .min(usable.width / (maxX - minX), usable.height / (maxY - minY))
@@ -965,6 +1840,7 @@ class _WorkbenchState extends State<Workbench>
 
   void zoomCanvas(double factor) {
     final size = previousCanvasSize;
+
     if (size == null) return;
     final center = Offset(size.width / 2, size.height / 2),
         scene = transform.toScene(center);
@@ -985,6 +1861,7 @@ class _WorkbenchState extends State<Workbench>
   void changeTool(String next) {
     HapticFeedback.selectionClick();
     setState(() {
+      probing = false;
       tool = next;
       wireStart = null;
       wirePreview = null;
@@ -992,8 +1869,11 @@ class _WorkbenchState extends State<Workbench>
   }
 
   void scenePointerDown(PointerDownEvent e) {
+    if (assisting) return;
+
     if (busy) return;
     pointers.add(e.pointer);
+
     if (pointers.length > 1) {
       if (dragBefore != null) {
         setState(() => project = dragBefore!);
@@ -1001,26 +1881,31 @@ class _WorkbenchState extends State<Workbench>
         dragBefore = null;
         dragMoved = false;
       }
-      wireDragging = false;
-      wirePreview = null;
+      setState(() {
+        wireDragging = false;
+        wireStart = null;
+        wirePreview = null;
+      });
       return;
     }
     if (tool == 'select') {
       startDrag(
         DragStartDetails(
-          localPosition: e.localPosition,
+          localPosition: transform.toScene(e.localPosition),
           globalPosition: e.position,
         ),
       );
     }
     if (tool == 'wire') {
-      final pin = hitPin(e.localPosition);
+      final pin = hitPin(transform.toScene(e.localPosition));
+
       if (pin != null) {
         setState(() {
+          wasWiring = wireStart != null;
           wireStart ??= pin;
           wireDragging = true;
-          wireMoved = false;
-          wirePreview = e.localPosition;
+
+          wirePreview = transform.toScene(e.localPosition);
         });
       }
     }
@@ -1028,10 +1913,11 @@ class _WorkbenchState extends State<Workbench>
 
   void scenePointerMove(PointerMoveEvent e) {
     if (busy || pointers.length != 1) return;
+
     if (tool == 'select') {
       updateDrag(
         DragUpdateDetails(
-          localPosition: e.localPosition,
+          localPosition: transform.toScene(e.localPosition),
           globalPosition: e.position,
           delta: e.delta,
         ),
@@ -1039,8 +1925,7 @@ class _WorkbenchState extends State<Workbench>
     }
     if (tool == 'wire' && wireDragging) {
       setState(() {
-        wireMoved = true;
-        wirePreview = e.localPosition;
+        wirePreview = transform.toScene(e.localPosition);
       });
     }
   }
@@ -1065,11 +1950,18 @@ class _WorkbenchState extends State<Workbench>
   void scenePointerUp(PointerUpEvent e) {
     if (pointers.length == 1) {
       if (dragId != null) endDrag();
-      if (wireDragging && wireMoved && wireStart != null) {
-        final pin = hitPin(e.localPosition);
-        if (pin != null) connectPins(wireStart!, pin);
+
+      if (tool == 'wire' && !busy && !assisting) {
+        final pin = hitPin(transform.toScene(e.localPosition));
+        final start = wireStart;
+        if (wireDragging && start != null && pin != null && pin != start) {
+          connectPins(start, pin);
+        }
         setState(() {
-          wireStart = null;
+          if (!wireDragging || pin != start || wasWiring) {
+            wireStart = null;
+            tool = 'select';
+          }
           wirePreview = null;
         });
       }
@@ -1080,13 +1972,16 @@ class _WorkbenchState extends State<Workbench>
 
   void doubleTapPart() {
     final id = hitComponent(lastDoubleTap ?? Offset.zero);
+
     if (id == null) return;
     final part = componentsOf(project).firstWhere((c) => c['id'] == id);
     setState(() => selected = id);
+
     if (part['type'] == 'switch') {
       final wasRunning = result != null;
       mutate(() => part['value'] = (part['value'] as num) > .5 ? 0.0 : 1.0);
       HapticFeedback.selectionClick();
+
       if (wasRunning) run();
     } else {
       editSelected();
@@ -1099,12 +1994,13 @@ class _WorkbenchState extends State<Workbench>
         elevation: 8,
         shadowColor: Colors.black.withValues(alpha: .35),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(8),
           side: const BorderSide(color: edge),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(padding: padding, child: child),
       );
+
   Widget toolControl(String id, IconData icon, String label) => Expanded(
     child: Tooltip(
       message: id == 'select'
@@ -1117,7 +2013,7 @@ class _WorkbenchState extends State<Workbench>
         borderRadius: BorderRadius.circular(10),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          height: 50,
+          height: 48,
           decoration: BoxDecoration(
             color: tool == id
                 ? accent.withValues(alpha: .1)
@@ -1143,174 +2039,345 @@ class _WorkbenchState extends State<Workbench>
       ),
     ),
   );
+
+  Widget meters() {
+    final rows = (result?['components'] as List? ?? [])
+        .where((r) => r['current'] is num && r['voltage'] is num)
+        .toList();
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final source =
+        rows
+            .where(
+              (r) => componentsOf(
+                project,
+              ).any((c) => c['type'] == 'voltage' && c['id'] == r['id']),
+            )
+            .firstOrNull ??
+        rows.first;
+    final power =
+        result?['dissipatedPower'] ??
+        rows.fold<num>(0, (a, r) => a + math.max(0, r['power'] ?? 0));
+    Widget meter(String title, num v, String unit, Color color) => Expanded(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: technical(size: 9)),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              engineering(v, unit),
+              style: technical(size: 17, color: color, weight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    final ac = transient?['sourceId'];
+
+    if (ac != null) {
+      return InkWell(
+        onTap: () => navigate(1),
+        child: Row(
+          children: [
+            meter(
+              '$ac  RMS V',
+              transient!['rmsV'],
+              'V',
+              const Color(0xffffc16e),
+            ),
+            meter('$ac  RMS A', transient!['rmsA'], 'A', accent),
+            meter(
+              'AVG POWER',
+              transient!['meanPower'],
+              'W',
+              const Color(0xffbda5ff),
+            ),
+          ],
+        ),
+      );
+    }
+    return InkWell(
+      onTap: () => navigate(1),
+      child: Row(
+        children: [
+          meter(
+            '${source["id"]}   VOLTS',
+            source['voltage'],
+            'V',
+            const Color(0xffffc16e),
+          ),
+          meter(
+            '${source["id"]}   AMPS',
+            (source['current'] as num).abs(),
+            'A',
+            accent,
+          ),
+          meter('DISSIPATED', power, 'W', const Color(0xffbda5ff)),
+        ],
+      ),
+    );
+  }
+
+  String dcStatus() {
+    final rows = result?['components'] as List? ?? [];
+    final source = rows
+        .where(
+          (r) => componentsOf(
+            project,
+          ).any((c) => c['type'] == 'voltage' && c['id'] == r['id']),
+        )
+        .firstOrNull;
+    if (source == null) return 'DC operating point';
+
+    return '${engineering(source["voltage"], "V")}   /   '
+           '${engineering((source["current"] as num).abs(), "A")}';
+  }
+
+  // Circuit canvas and controls
   Widget canvasPanel() => LayoutBuilder(
     builder: (context, constraints) {
       final size = Size(constraints.maxWidth, constraints.maxHeight);
+      final drawing = preview?.project ?? project;
+      final showMeters =
+          size.height > 425 &&
+          !assisting &&
+          result != null &&
+          selected == null &&
+          selectedWire == null;
+      final finding = preview == null && componentsOf(project).isNotEmpty
+          ? inspectCircuit(project)
+          : null;
       if (previousCanvasSize != size) {
         previousCanvasSize = size;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) fitCanvas(size);
         });
       }
-      final ink = lightCanvas ? const Color(0xff34423b) : softWhite;
+
       return Stack(
         key: const ValueKey('circuit-viewport'),
         children: [
           Positioned.fill(
-            child: InteractiveViewer(
-              transformationController: transform,
-              constrained: false,
-              minScale: .12,
-              maxScale: 4,
-              boundaryMargin: const EdgeInsets.all(1000),
-              panEnabled: tool == 'pan',
-              scaleEnabled: true,
-              child: Listener(
-                onPointerDown: scenePointerDown,
-                onPointerMove: scenePointerMove,
-                onPointerUp: scenePointerUp,
-                onPointerCancel: (e) {
-                  pointers.remove(e.pointer);
-                  endDrag();
-                },
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: tapCanvas,
-                  onDoubleTapDown: (d) => lastDoubleTap = d.localPosition,
-                  onDoubleTap: doubleTapPart,
+            child: Listener(
+              onPointerDown: scenePointerDown,
+              onPointerMove: scenePointerMove,
+              onPointerUp: scenePointerUp,
+              onPointerCancel: (e) {
+                pointers.remove(e.pointer);
+                endDrag();
+                setState(() {
+                  wireDragging = false;
+                  wireStart = null;
+                  wirePreview = null;
+                });
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: tool == "wire" ? null : tapCanvas,
+                onDoubleTapDown: assisting
+                    ? null
+                    : (d) => lastDoubleTap = transform.toScene(d.localPosition),
+                onDoubleTap: assisting || tool == 'wire' || probing
+                    ? null
+                    : doubleTapPart,
+                child: InteractiveViewer(
+                  transformationController: transform,
+                  constrained: false,
+                  minScale: .12,
+                  maxScale: 4,
+                  boundaryMargin: const EdgeInsets.all(double.infinity),
+                  panEnabled: assisting || tool == 'pan',
+                  scaleEnabled: true,
                   child: ValueListenableBuilder<Matrix4>(
                     valueListenable: transform,
-                    builder: (context, matrix, _) => CustomPaint(
-                      key: const ValueKey('schematic-paint'),
-                      size: const Size(worldWidth, worldHeight),
-                      painter: CircuitPainter(
-                        project,
-                        selected: selected,
-                        selectedWire: selectedWire,
-                        wireStart: wireStart,
-                        wirePreview: wirePreview,
-                        result: result,
-                        viewScale: matrix.getMaxScaleOnAxis(),
-                        lightCanvas: lightCanvas,
-                      ),
-                      foregroundPainter: result == null
-                          ? null
-                          : CurrentFlowPainter(
-                              project,
-                              result!,
-                              clock: flowClock,
-                              viewScale: matrix.getMaxScaleOnAxis(),
-                              lightCanvas: lightCanvas,
-                            ),
+                    builder: (context, matrix, _) => AnimatedBuilder(
+                      animation: transient != null && preview == null
+                          ? flowClock
+                          : const AlwaysStoppedAnimation(0.0),
+                      builder: (context, _) {
+                        final frame = preview == null ? playbackFrame : null;
+                        return CustomPaint(
+                          key: const ValueKey('schematic-paint'),
+                          size: const Size(worldWidth, worldHeight),
+                          painter: CircuitPainter(
+                            drawing,
+                            faultId: finding?.id,
+                            heatRating: heatRating,
+                            selected: preview == null
+                                ? selected
+                                : preview?.focus,
+                            selectedWire: assisting
+                                ? finding?.wire
+                                : selectedWire,
+                            wireStart: wireStart,
+                            wirePreview: wirePreview,
+                            result: frame,
+                            showAmps: true,
+                            allReadings: allReadings,
+                            viewScale: matrix.getMaxScaleOnAxis(),
+                            lightCanvas: lightCanvas,
+                          ),
+                          foregroundPainter: frame == null
+                              ? null
+                              : CurrentFlowPainter(
+                                  project,
+                                  frame,
+                                  steadySpeed: transient != null,
+                                  clock: flowClock,
+                                  viewScale: matrix.getMaxScaleOnAxis(),
+                                  lightCanvas: lightCanvas,
+                                ),
+                        );
+                      },
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          Positioned(
-            top: 18,
-            left: 16,
-            right: 72,
-            child: IgnorePointer(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'WORKSPACE / 01',
-                    style: technical(
-                      size: 9,
-                      color: lightCanvas ? const Color(0xff73827c) : muted,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Container(
-                        width: 5,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: result != null ? accent : muted,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          busy
-                              ? 'Calculating…'
-                              : result != null
-                              ? (transient != null
-                                    ? 'Transient · final sample'
-                                    : 'DC operating point')
-                              : 'Ready to simulate',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: ink,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${componentsOf(project).length} parts  /  ${wiresOf(project).length} connections',
-                    style: technical(
-                      size: 9,
-                      color: lightCanvas ? const Color(0xff73827c) : muted,
-                    ),
-                  ),
-                ],
+          if (!assisting &&
+              referencePhoto != null &&
+              referenceId == project['id'] &&
+              size.height > 220)
+            Positioned(
+              left: 12,
+              top: 65,
+              child: floatingPanel(
+                TextButton.icon(
+                  onPressed: inspectImage,
+                  icon: const Icon(Icons.image_outlined, size: 17),
+                  label: const Text("Photo"),
+                ),
               ),
             ),
-          ),
-          Positioned(
-            top: 16,
-            right: 12,
-            child: SizedBox(
-              width: 42,
+          if (size.height > 95)
+            Positioned(
+              top: 12,
+              left: 12,
+              right: 164,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Material(
+                  color: surfaceDeep,
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    key: const ValueKey('assist-status'),
+                    onTap: busy ? null : () => showAssist(!assisting),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            finding == null
+                                ? Icons.hub_outlined
+                                : Icons.warning_amber_rounded,
+                            size: 15,
+                            color: finding == null
+                                ? accent
+                                : const Color(0xffff746c),
+                          ),
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Text(
+                              preview != null
+                                  ? 'Preview · unsaved'
+                                  : finding != null
+                                  ? '${finding.id}  ·  Check wiring'
+                                  : result != null
+                                  ? (transient != null
+                                        ? (transient!['sourceId'] == null
+                                              ? 'Transient'
+                                              : 'AC  ·  ${engineering(
+                                                    componentsOf(project).firstWhere(
+                                                      (e) => e['id'] ==
+                                                          transient!['sourceId']
+                                                    )['hz'] as num,
+                                                    'Hz'
+                                                  )}')
+                                        : showMeters
+                                        ? 'DC   /   ${componentsOf(project).length} parts'
+                                        : dcStatus())
+                                  : assisting
+                                  ? 'Tap a component'
+                                  : '${componentsOf(drawing).length} parts   /   '
+                                    '${wiresOf(drawing).length} wires',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: softWhite,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (size.height > 190)
+            Positioned(
+              top: 12,
+              right: 12,
               child: floatingPanel(
-                Column(
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      onPressed: () => zoomCanvas(1.3),
-                      tooltip: 'Zoom in',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.add, size: 18),
+                      onPressed: () => zoomCanvas(1 / 1.3),
+                      tooltip: 'Zoom out',
+                      icon: const Icon(Icons.remove, size: 16),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 34,
+                      ),
+                      padding: EdgeInsets.zero,
                     ),
                     ValueListenableBuilder<Matrix4>(
                       valueListenable: transform,
                       builder: (context, v, _) => Text(
                         '${(v.getMaxScaleOnAxis() * 100).round()}%',
-                        style: technical(size: 8),
+                        style: technical(size: 10, color: softWhite),
                       ),
                     ),
                     IconButton(
-                      onPressed: () => zoomCanvas(1 / 1.3),
-                      tooltip: 'Zoom out',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.remove, size: 18),
+                      onPressed: () => zoomCanvas(1.3),
+                      tooltip: 'Zoom in',
+                      icon: const Icon(Icons.add, size: 16),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 34,
+                      ),
+                      padding: EdgeInsets.zero,
                     ),
-                    const Divider(height: 1, indent: 10, endIndent: 10),
+                    Container(width: 1, height: 14, color: edge),
                     IconButton(
                       onPressed: () {
                         previousCanvasSize = null;
                         setState(() {});
                       },
                       tooltip: 'Fit circuit',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.center_focus_strong, size: 17),
+                      icon: const Icon(Icons.fit_screen_rounded, size: 17),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 34,
+                        height: 34,
+                      ),
+                      padding: EdgeInsets.zero,
                     ),
                   ],
                 ),
               ),
             ),
-          ),
-          if (componentsOf(project).isEmpty)
+          if (!assisting && componentsOf(project).isEmpty)
             Center(
               child: Padding(
                 padding: const EdgeInsets.all(36),
@@ -1323,7 +2390,9 @@ class _WorkbenchState extends State<Workbench>
                       'Start with a component',
                       style: TextStyle(
                         fontSize: 20,
-                        color: ink,
+                        color: lightCanvas
+                            ? const Color(0xff34423b)
+                            : softWhite,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -1337,11 +2406,15 @@ class _WorkbenchState extends State<Workbench>
                 ),
               ),
             ),
-          if (selectedComponent != null || selectedWire != null)
+          if (!assisting && (selectedComponent != null || selectedWire != null))
             Positioned(
               left: 12,
               right: 12,
-              bottom: result != null ? 140 : 92,
+              bottom: transient != null
+                  ? 154
+                  : result != null
+                  ? 140
+                  : 92,
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
@@ -1375,7 +2448,28 @@ class _WorkbenchState extends State<Workbench>
                           ),
                         ),
                         if (selectedComponent != null) ...[
+                          if ([
+                            'resistor',
+                            'voltage',
+                            'current',
+                          ].contains(selectedComponent?['type']))
+                            IconButton(
+                              tooltip: 'What if',
+                              onPressed: sweep,
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(
+                                Icons.tune_rounded,
+                                color: accent,
+                                size: 18,
+                              ),
+                            ),
                           TextButton(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(36, 40),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                            ),
                             key: const ValueKey('edit-selection'),
                             onPressed: editSelected,
                             child: const Text('Edit'),
@@ -1409,11 +2503,31 @@ class _WorkbenchState extends State<Workbench>
                 ),
               ),
             ),
-          if (result != null)
+          if (showMeters)
             Positioned(
               left: 12,
               right: 12,
-              bottom: 88,
+              bottom: transient == null ? 134 : 154,
+              child: floatingPanel(
+                meters(),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+              ),
+            ),
+          if (!assisting && transient != null && size.height > 270)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 86,
+              child: floatingPanel(scopePlayback()),
+            ),
+          if (!assisting && result != null && transient == null)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 86,
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
@@ -1494,64 +2608,66 @@ class _WorkbenchState extends State<Workbench>
                 ),
               ),
             ),
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 14,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 500),
-                child: floatingPanel(
-                  Row(
-                    children: [
-                      IconButton(
-                        key: const ValueKey('add-part'),
-                        onPressed: busy ? null : chooseComponent,
-                        tooltip: 'Add component',
-                        icon: const Icon(
-                          Icons.add_box_outlined,
-                          size: 24,
-                          color: accent,
+          if (!assisting)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 10,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 500),
+                  child: floatingPanel(
+                    Row(
+                      children: [
+                        IconButton(
+                          key: const ValueKey('add-part'),
+                          onPressed: busy ? null : chooseComponent,
+                          tooltip: 'Add component',
+                          icon: const Icon(
+                            Icons.add_circle,
+                            size: 29,
+                            color: accent,
+                          ),
                         ),
-                      ),
-                      Container(height: 28, width: 1, color: edge),
-                      const SizedBox(width: 5),
-                      toolControl('select', Icons.near_me_outlined, 'Select'),
-                      toolControl('wire', Icons.cable, 'Wire'),
-                      toolControl('pan', Icons.pan_tool_outlined, 'Pan'),
-                      const SizedBox(width: 6),
-                      FilledButton(
-                        key: const ValueKey('run-simulation'),
-                        onPressed: busy ? null : run,
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(64, 46),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        Container(height: 28, width: 1, color: edge),
+                        const SizedBox(width: 5),
+                        toolControl('select', Icons.near_me_outlined, 'Select'),
+                        toolControl('wire', Icons.timeline_rounded, 'Wire'),
+                        toolControl('pan', Icons.pan_tool_outlined, 'Pan'),
+                        const SizedBox(width: 6),
+                        FilledButton(
+                          key: const ValueKey('run-simulation'),
+                          onPressed: busy ? null : run,
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(70, 46),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                busy
+                                    ? Icons.hourglass_empty
+                                    : Icons.play_arrow_rounded,
+                                size: 19,
+                              ),
+                              const SizedBox(width: 3),
+                              const Text('Run', style: TextStyle(fontSize: 12)),
+                            ],
+                          ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              busy
-                                  ? Icons.hourglass_empty
-                                  : Icons.play_arrow_rounded,
-                              size: 19,
-                            ),
-                            const SizedBox(width: 3),
-                            const Text('Run', style: TextStyle(fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
+                    padding: const EdgeInsets.all(6),
                   ),
-                  padding: const EdgeInsets.all(6),
                 ),
               ),
             ),
-          ),
         ],
       );
     },
   );
+
   Future<void> copyCsv() async {
     if (result == null) {
       toast('Run a simulation first.');
@@ -1559,11 +2675,14 @@ class _WorkbenchState extends State<Workbench>
     }
     String cell(Object? value) {
       var s = '$value';
+
       if (value is String && RegExp(r'^[=+\-@\t\r]').hasMatch(s)) s = "'$s";
+
       return '"${s.replaceAll('"', '""')}"';
     }
 
     final rows = <List<Object?>>[];
+
     if (transient != null) {
       rows.add([
         'Time (s)',
@@ -1572,6 +2691,7 @@ class _WorkbenchState extends State<Workbench>
         'Current (A)',
         'Power (W)',
       ]);
+
       for (final frame in transient!['samples'] as List) {
         for (final c in frame['components'] as List) {
           rows.add([
@@ -1585,6 +2705,7 @@ class _WorkbenchState extends State<Workbench>
       }
     } else {
       rows.add(['Component', 'Voltage (V)', 'Current (A)', 'Power (W)']);
+
       for (final c in result!['components'] as List) {
         rows.add([c['label'], c['voltage'], c['current'], c['power']]);
       }
@@ -1604,14 +2725,35 @@ class _WorkbenchState extends State<Workbench>
       backgroundColor: surfaceDeep,
       builder: (_) => const ComponentLibrary(),
     );
+
     if (type != null && mounted) {
       add(type);
       HapticFeedback.selectionClick();
     }
   }
 
+  Future<void> sweep() async {
+    final c = selectedComponent;
+
+    if (c == null || busy) return;
+    final next = await showModalBottomSheet<Data>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _ValueSweep(project, c, request),
+    );
+
+    if (!mounted || next == null) return;
+    mutate(() {
+      project = next;
+      analysis = 'simulate';
+      syncSourceMode();
+    });
+    await run();
+  }
+
   Future<void> editSelected() async {
     final c = selectedComponent;
+
     if (c == null) return;
     final id = c['id'];
     await showModalBottomSheet<void>(
@@ -1624,7 +2766,16 @@ class _WorkbenchState extends State<Workbench>
         component: Map<String, dynamic>.from(c),
         onApply: (data) {
           final current = componentsOf(project).where((p) => p['id'] == id);
-          if (current.isNotEmpty) mutate(() => current.first.addAll(data));
+          if (current.isNotEmpty) {
+            mutate(() {
+              final wasAC = (current.first['hz'] ?? 0) > 0;
+              current.first.addAll(data);
+              if (wasAC) {
+                analysis = 'simulate';
+              }
+              syncSourceMode();
+            });
+          }
         },
       ),
     );
@@ -1636,8 +2787,10 @@ class _WorkbenchState extends State<Workbench>
       shelfLoading = true;
       shelfError = '';
     });
+
     try {
       final response = await request({'op': 'list'});
+
       if (mounted) {
         setState(
           () => savedProjects = (response['projects'] as List)
@@ -1653,6 +2806,7 @@ class _WorkbenchState extends State<Workbench>
 
   Future<void> openSaved(String id) async {
     if (busy) return;
+
     try {
       final data =
           (await request({'op': 'load', 'id': id}))['project']
@@ -1675,12 +2829,221 @@ class _WorkbenchState extends State<Workbench>
 
   void navigate(int value) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    setState(() => screen = value);
+    setState(() {
+      screen = value;
+      assisting = false;
+      resetAssist();
+    });
     syncFlowAnimation();
+
     if (value == 2) refreshShelf();
   }
 
-  Widget mobileBuild() => canvasPanel();
+  // Build, Results and Projects screens
+  Widget mobileBuild() => LayoutBuilder(
+    builder: (context, box) {
+      final dockHeight = math.min(
+        attachment != null
+            ? 260.0
+            : preview != null
+            ? 188.0
+            : 204.0,
+        box.maxHeight * (box.maxHeight < 410 ? 0.62 : 0.49),
+      );
+      final drawing = preview?.project ?? project;
+      final fault = inspectCircuit(drawing);
+      final rows = result?['components'] as List? ?? [];
+      final row =
+          rows.where((r) => r['id'] == selected).firstOrNull ??
+          rows.firstOrNull;
+      final level = row?['current'] as num?;
+      final compact = box.maxHeight < 370;
+
+      return Column(
+        children: [
+          if (presenting)
+            SizedBox(
+              height: 50,
+              child: Row(
+                children: [
+                  const SizedBox(width: 14),
+                  const LabLogo(size: 26),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      preview != null
+                          ? 'Preview'
+                          : fault != null
+                          ? '${fault.id} · Check wiring'
+                          : level == null
+                          ? 'Short Circuit'
+                          : '${row["id"]}   ${engineering(level.abs(), "A")}',
+                      style: technical(
+                        color: fault == null ? accent : Colors.orange,
+                        size: 15,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Undo',
+                    onPressed: busy || undo.isEmpty
+                        ? null
+                        : () => history(true),
+                    icon: const Icon(Icons.undo),
+                  ),
+                  IconButton(
+                    tooltip: 'Exit fullscreen',
+                    onPressed: busy || asking ? null : togglePresentation,
+                    icon: const Icon(Icons.fullscreen_exit),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: presenting
+                ? SizedBox.expand(
+                    child: CustomPaint(
+                      painter: StagePainter(
+                        drawing,
+                        preview == null ? result : null,
+                        fault?.id ?? preview?.focus ?? selected,
+                        fault != null,
+                        true,
+                        flowClock,
+                        reveal,
+                        isBank(drawing),
+                        justApplied,
+                      ),
+                    ),
+                  )
+                : canvasPanel(),
+          ),
+          if (!assisting &&
+              !presenting &&
+              transient != null &&
+              splitScope &&
+              !compact) ...[
+            if (probing)
+              const Text(
+                'Tap a terminal for voltage or a part for current',
+                style: TextStyle(fontSize: 11, color: accent),
+              ),
+            waveform(true),
+          ],
+          if (!assisting && !compact && (!splitScope || transient == null))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 9),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  color: panel,
+                  border: Border.all(color: const Color(0xff524368)),
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Attach schematic',
+                        onPressed: busy ? null : attach,
+                        icon: const Icon(
+                          Icons.add_photo_alternate_outlined,
+                          color: violet,
+                          size: 22,
+                        ),
+                      ),
+                      Expanded(
+                        child: InkWell(
+                          onTap: busy ? null : showAssist,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            child: Text(
+                              selected == null
+                                  ? 'Ask Short Circuit…'
+                                  : 'Ask about $selected…',
+                              style: const TextStyle(
+                                color: softWhite,
+                                fontSize: 14,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: connection,
+                        icon: Icon(
+                          Icons.auto_awesome,
+                          size: 15,
+                          color: ai.enabled ? accent : violet,
+                        ),
+                        label: Text(
+                          ai.enabled ? 'Gemini' : 'Qwen',
+                          style: TextStyle(
+                            color: ai.enabled ? accent : violet,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (assisting && !compact && preview == null && attachment == null)
+            quickActions(),
+          if (assisting)
+            SizedBox(
+              height: box.maxHeight < 145 ? box.maxHeight : dockHeight,
+              child: AssistDock(
+                input: question,
+                online: ai.enabled,
+                installed: qwenInstalled,
+                configure: connection,
+                attach: attach,
+                chat: chat,
+                image: attachment,
+                inspect: inspectImage,
+                editPhoto: editPhoto,
+                removeImage: () => setState(() {
+                  attachment = null;
+                  reply = '';
+                }),
+                accepted: photoAccepted,
+                confirm: (v) => setState(() => photoAccepted = v),
+
+                selected: selected,
+                reply: reply,
+                preview: preview != null,
+                runAfter: preview?.runAfter ?? true,
+                finding: inspectCircuit(project),
+                pending: asking || busy,
+                canUndo: justApplied,
+                send: sendQuestion,
+                apply: commitPreview,
+                undo: () {
+                  history(true);
+                  previousCanvasSize = null;
+                },
+                cancel: () {
+                  setState(() {
+                    resetAssist();
+                    previousCanvasSize = null;
+                  });
+                },
+                close: () {
+                  if (presenting) togglePresentation();
+                  showAssist(false);
+                },
+                lab: openLab,
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
   Widget mobileResults() {
     final nodes = List<dynamic>.from(result?['nets'] as List? ?? []);
     final plotted = List<dynamic>.from(nodes)
@@ -1726,6 +3089,8 @@ class _WorkbenchState extends State<Workbench>
                   analysis = v.first;
                   result = null;
                   transient = null;
+                  probing = false;
+                  splitScope = false;
                   error = '';
                   flowClock.stop();
                 }),
@@ -1744,6 +3109,34 @@ class _WorkbenchState extends State<Workbench>
                 helperMaxLines: 2,
               ),
             ),
+          ),
+        if (analysis == 'transient')
+          Row(
+            children: [
+              const Text('Steps'),
+              const SizedBox(width: 14),
+              DropdownButton<int>(
+                value: sampleSteps,
+                items: [
+                  for (final n in [200, 500, 900, 1000])
+                    DropdownMenuItem(value: n, child: Text('$n')),
+                ],
+                onChanged: (n) => setState(() => sampleSteps = n!),
+              ),
+              const Spacer(),
+              ValueListenableBuilder(
+                valueListenable: duration,
+                builder: (_, v, child) {
+                  final dt = double.tryParse(v.text) ?? 0;
+                  return Text(
+                    dt.isFinite
+                        ? 'Δt  ${engineering(dt / 1000 / sampleSteps, "s")}'
+                        : '',
+                    style: technical(size: 10),
+                  );
+                },
+              ),
+            ],
           ),
         if (busy)
           const Padding(
@@ -1779,6 +3172,11 @@ class _WorkbenchState extends State<Workbench>
                       fontSize: 12,
                       height: 1.5,
                     ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: showAssist,
+                    icon: const Icon(Icons.troubleshoot),
+                    label: const Text('Inspect circuit'),
                   ),
                   TextButton(
                     onPressed: () => navigate(0),
@@ -1830,14 +3228,22 @@ class _WorkbenchState extends State<Workbench>
                       ),
                     ),
                     Text(
-                      analysis == 'transient' ? 'FINAL SAMPLE' : 'DC RESULT',
+                      transient?['meanPower'] != null
+                          ? 'TIME AVERAGE'
+                          : analysis == 'transient'
+                          ? 'FINAL SAMPLE'
+                          : 'DC RESULT',
                       style: technical(size: 8, color: accent),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  engineering(result!['dissipatedPower'] as num, 'W'),
+                  engineering(
+                    (transient?['meanPower'] ?? result!['dissipatedPower'])
+                        as num,
+                    'W',
+                  ),
                   style: const TextStyle(
                     fontSize: 34,
                     color: accent,
@@ -1869,72 +3275,7 @@ class _WorkbenchState extends State<Workbench>
           ),
           const SizedBox(height: 22),
           if (transient != null)
-            LabSurface(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const LabSection('Transient response'),
-                  const SizedBox(height: 12),
-                  DropdownButton<String>(
-                    value: observedCapacitor,
-                    isExpanded: true,
-                    underline: Container(height: 1, color: edge),
-                    items: [
-                      for (final c in componentsOf(
-                        project,
-                      ).where((c) => c['type'] != 'ground'))
-                        DropdownMenuItem(
-                          value: c['id'] as String,
-                          child: Text(
-                            '${c['label']}  ·  ${componentNames[c['type']]}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() => chartComponent = v),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 7,
-                    children: [
-                      for (final metric in const [
-                        'voltage',
-                        'current',
-                        'power',
-                      ])
-                        ChoiceChip(
-                          label: Text(
-                            metric[0].toUpperCase() + metric.substring(1),
-                            style: const TextStyle(fontSize: 10),
-                          ),
-                          selected: chartMetric == metric,
-                          onSelected: (_) =>
-                              setState(() => chartMetric = metric),
-                          showCheckmark: false,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    height: 200,
-                    width: double.infinity,
-                    child: CustomPaint(
-                      painter: ResultChart(
-                        (transient!['samples'] as List)
-                            .cast<Map<String, dynamic>>(),
-                        observedCapacitor,
-                        metric: chartMetric,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    '0 → ${engineering(transient!['duration'] as num, 's')}  /  200 steps',
-                    style: technical(size: 9),
-                  ),
-                ],
-              ),
-            )
+            waveform(false)
           else if (nodes.isNotEmpty)
             LabSurface(
               child: Column(
@@ -2048,7 +3389,8 @@ class _WorkbenchState extends State<Workbench>
             ),
           const SizedBox(height: 10),
           const Text(
-            'Positive current follows the first pin to the second. For BJTs, readings are VCE and IC.',
+            'Positive current follows the first pin to the second. For BJTs, readings are '
+            'VCE and IC.',
             style: TextStyle(color: muted, fontSize: 10, height: 1.6),
           ),
           const SizedBox(height: 24),
@@ -2165,7 +3507,7 @@ class _WorkbenchState extends State<Workbench>
                   child: Material(
                     color: panel,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(15),
+                      borderRadius: BorderRadius.circular(8),
                       side: const BorderSide(color: edge),
                     ),
                     clipBehavior: Clip.antiAlias,
@@ -2207,7 +3549,7 @@ class _WorkbenchState extends State<Workbench>
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        ['rc', 'rl'].contains(e.key)
+                                        ['rc', 'rl', 'ac'].contains(e.key)
                                             ? 'TRANSIENT'
                                             : 'DC STUDY',
                                         style: technical(size: 8),
@@ -2251,6 +3593,7 @@ class _WorkbenchState extends State<Workbench>
       ],
     ),
   );
+
   Widget navigationTab(int i) {
     const keys = ['build', 'results', 'projects'];
     const labels = ['Build', 'Results', 'Projects'];
@@ -2259,6 +3602,7 @@ class _WorkbenchState extends State<Workbench>
       Icons.show_chart_rounded,
       Icons.grid_view_rounded,
     ];
+
     return Semantics(
       selected: screen == i,
       button: true,
@@ -2267,29 +3611,31 @@ class _WorkbenchState extends State<Workbench>
         onTap: ready ? () => navigate(i) : null,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          height: 38,
+          height: 32,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
           decoration: BoxDecoration(
             border: Border(
-              bottom: BorderSide(
-                color: screen == i ? accent : edge,
-                width: screen == i ? 2 : 1,
-              ),
+              bottom: BorderSide(width: 2, color: screen == i ? accent : edge),
             ),
+            color: screen == i ? accent.withValues(alpha: .045) : null,
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icons[i], size: 14, color: screen == i ? accent : muted),
-              const SizedBox(width: 7),
-              Text(
-                labels[i],
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: screen == i ? FontWeight.w600 : FontWeight.w400,
-                  color: screen == i ? softWhite : muted,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icons[i], size: 17, color: screen == i ? accent : muted),
+                const SizedBox(width: 7),
+                Text(
+                  labels[i],
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: screen == i ? FontWeight.w600 : FontWeight.w400,
+                    color: screen == i ? softWhite : muted,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -2297,145 +3643,220 @@ class _WorkbenchState extends State<Workbench>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      toolbarHeight: 52,
-      titleSpacing: 0,
-      automaticallyImplyLeading: false,
-      leadingWidth: 56,
-      leading: const Padding(
-        padding: EdgeInsets.fromLTRB(16, 10, 8, 10),
-        child: LabLogo(),
-      ),
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            screen == 0
-                ? project['title'] as String
-                : screen == 1
-                ? 'Analysis'
-                : 'Circuit library',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            screen == 0
-                ? (dirty ? 'Draft · recovery enabled' : 'SHORT CIRCUIT')
-                : 'SHORT CIRCUIT',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: technical(size: 8),
-          ),
-        ],
-      ),
-      actions: [
-        if (screen == 0)
-          IconButton(
-            onPressed: undo.isEmpty || busy ? null : () => history(true),
-            tooltip: 'Undo',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.undo_rounded, size: 19),
-          ),
-        IconButton(
-          onPressed: ready && !busy ? save : null,
-          tooltip: 'Save project',
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.save_outlined, size: 20),
-        ),
-        PopupMenuButton<String>(
-          enabled: ready && !busy,
-          icon: const Icon(Icons.more_horiz, size: 22),
-          onSelected: (v) {
-            switch (v) {
-              case 'examples':
-                examples();
-              case 'new':
-                newProject();
-              case 'export':
-                exportProject();
-              case 'import':
-                importProject();
-              case 'guide':
-                showGuide();
-              case 'canvas':
-                setState(() => lightCanvas = !lightCanvas);
-              case 'redo':
-                history(false);
-            }
-          },
-          itemBuilder: (_) => [
-            const PopupMenuItem(value: 'new', child: Text('New circuit')),
-            const PopupMenuItem(
-              value: 'examples',
-              child: Text('Starter examples'),
-            ),
-            PopupMenuItem(
-              value: 'redo',
-              enabled: redo.isNotEmpty,
-              child: const Text('Redo'),
-            ),
-            const PopupMenuItem(value: 'import', child: Text('Import project')),
-            const PopupMenuItem(value: 'export', child: Text('Export project')),
-            PopupMenuItem(
-              value: 'canvas',
-              child: Text(lightCanvas ? 'Use dark canvas' : 'Use light canvas'),
-            ),
-            const PopupMenuItem(value: 'guide', child: Text('Quick guide')),
-          ],
-        ),
-        const SizedBox(width: 4),
-      ],
-      bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(38),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            children: [
-              for (int i = 0; i < 3; i++) Expanded(child: navigationTab(i)),
-            ],
-          ),
-        ),
-      ),
-    ),
-    body: SafeArea(
-      top: false,
-      child: !ready
-          ? const Center(child: CircularProgressIndicator(color: accent))
-          : switch (screen) {
-              0 => mobileBuild(),
-              1 => Column(
+  Widget build(BuildContext context) => daylight(
+    dayMode,
+    Scaffold(
+      appBar: presenting
+          ? null
+          : AppBar(
+              toolbarHeight: 56,
+              titleSpacing: 0,
+              automaticallyImplyLeading: false,
+              leadingWidth: 56,
+              leading: IconButton(
+                tooltip: "Ask about circuit",
+                onPressed: ready && !busy ? () => showAssist(!assisting) : null,
+                icon: const LabLogo(size: 36),
+              ),
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: mobileResults()),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        key: const ValueKey('run-simulation'),
-                        onPressed: busy ? null : run,
-                        icon: const Icon(Icons.play_arrow_rounded),
-                        label: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(
-                            busy
-                                ? 'Calculating…'
-                                : analysis == 'transient'
-                                ? 'Run transient'
-                                : 'Run simulation',
+                  Text(
+                    screen == 0
+                        ? project['title'] as String
+                        : screen == 1
+                        ? 'Analysis'
+                        : 'Circuit library',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    screen == 0
+                        ? (dirty
+                              ? 'Draft · recovery enabled'
+                              : analysis == 'transient'
+                              ? 'SHORT CIRCUIT   /   TIME'
+                              : 'SHORT CIRCUIT   /   DC')
+                        : 'SHORT CIRCUIT',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: technical(size: 8),
+                  ),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  tooltip: 'Fullscreen',
+                  onPressed: ready && !busy && !asking
+                      ? togglePresentation
+                      : null,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(
+                    Icons.fullscreen_rounded,
+                    color: accent,
+                    size: 24,
+                  ),
+                ),
+                if (screen == 0)
+                  IconButton(
+                    onPressed: undo.isEmpty || busy
+                        ? null
+                        : () => history(true),
+                    tooltip: 'Undo',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.undo_rounded, size: 19),
+                  ),
+                IconButton(
+                  onPressed: ready && !busy ? save : null,
+                  tooltip: 'Save project',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.save_outlined, size: 20),
+                ),
+                PopupMenuButton<String>(
+                  enabled: ready && !busy,
+                  icon: const Icon(Icons.more_horiz, size: 22),
+                  onSelected: (v) {
+                    switch (v) {
+                      case 'readings':
+                        setState(() => allReadings = !allReadings);
+                      case 'gemini':
+                        connection();
+                      case 'photo':
+                        if (!assisting) showAssist();
+                        attach();
+                      case 'lab':
+                        openLab();
+                      case 'examples':
+                        examples();
+                      case 'new':
+                        newProject();
+                      case 'export':
+                        exportProject();
+                      case 'import':
+                        importProject();
+                      case 'guide':
+                        showGuide();
+                      case 'day':
+                        setState(() => dayMode = !dayMode);
+                      case 'canvas':
+                        setState(() => lightCanvas = !lightCanvas);
+                      case 'redo':
+                        history(false);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    CheckedPopupMenuItem(
+                      value: 'readings',
+                      checked: allReadings,
+                      child: const Text('Show all readings'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'gemini',
+                      child: Text('Assistant connection'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'photo',
+                      child: Text('Import schematic image'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'lab',
+                      child: Text('Circuit lab · Instruments'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'new',
+                      child: Text('New circuit'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'examples',
+                      child: Text('Starter examples'),
+                    ),
+                    PopupMenuItem(
+                      value: 'redo',
+                      enabled: redo.isNotEmpty,
+                      child: const Text('Redo'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'import',
+                      child: Text('Import project'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'export',
+                      child: Text('Export project'),
+                    ),
+                    PopupMenuItem(
+                      value: 'day',
+                      child: Text(dayMode ? 'Dark theme' : 'Light theme'),
+                    ),
+                    PopupMenuItem(
+                      value: 'canvas',
+                      child: Text(
+                        lightCanvas ? 'Use dark canvas' : 'Use light canvas',
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'guide',
+                      child: Text('Quick guide'),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 4),
+              ],
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(38),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      for (int i = 0; i < 3; i++)
+                        Expanded(child: navigationTab(i)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+      body: SafeArea(
+        top: presenting,
+        child: !ready
+            ? const Center(child: CircularProgressIndicator(color: accent))
+            : switch (screen) {
+                0 => mobileBuild(),
+                1 => Column(
+                  children: [
+                    Expanded(child: mobileResults()),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          key: const ValueKey('run-simulation'),
+                          onPressed: busy ? null : run,
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(
+                              busy
+                                  ? 'Calculating…'
+                                  : analysis == 'transient'
+                                  ? 'Run transient'
+                                  : 'Run simulation',
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              _ => mobileProjects(),
-            },
+                  ],
+                ),
+                _ => mobileProjects(),
+              },
+      ),
     ),
   );
+
 }
 
 // Keep the controller alive until the dialog route has finished dismissing.
@@ -2451,12 +3872,15 @@ class _TextEntryDialog extends StatefulWidget {
   final String title, label, action, initialText;
   final int? maxLength;
   final int maxLines;
+
   @override
   State<_TextEntryDialog> createState() => _TextEntryDialogState();
+
 }
 
 class _TextEntryDialogState extends State<_TextEntryDialog> {
   late final controller = TextEditingController(text: widget.initialText);
+
   @override
   void dispose() {
     controller.dispose();
@@ -2487,4 +3911,5 @@ class _TextEntryDialogState extends State<_TextEntryDialog> {
       ),
     ],
   );
+
 }

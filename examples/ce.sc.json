@@ -1,0 +1,199 @@
+{
+    "schema": 1,
+    "id": "ce",
+    "title": "Common emitter",
+    "description": "5 kHz \u00b7 10 mV peak \u00b7 \u03b2 100",
+    "components": [
+        {
+            "id": "V1",
+            "type": "voltage",
+            "label": "VCC",
+            "value": 12,
+            "x": 780,
+            "y": 125,
+            "rotation": 270,
+            "rail": true
+        },
+        {
+            "id": "R1",
+            "type": "resistor",
+            "label": "R1",
+            "value": 22000,
+            "x": 360,
+            "y": 345,
+            "rotation": 90
+        },
+        {
+            "id": "R2",
+            "type": "resistor",
+            "label": "R2",
+            "value": 4700,
+            "x": 360,
+            "y": 780,
+            "rotation": 90
+        },
+        {
+            "id": "G1",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 360,
+            "y": 940,
+            "rotation": 0
+        },
+        {
+            "id": "R3",
+            "type": "resistor",
+            "label": "RC",
+            "value": 2200,
+            "x": 780,
+            "y": 300,
+            "rotation": 90
+        },
+        {
+            "id": "Q1",
+            "type": "npn",
+            "label": "2N3904",
+            "value": 100,
+            "x": 756,
+            "y": 565,
+            "rotation": 0
+        },
+        {
+            "id": "R4",
+            "type": "resistor",
+            "label": "RE",
+            "value": 1000,
+            "x": 780,
+            "y": 850,
+            "rotation": 90
+        },
+        {
+            "id": "G2",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 780,
+            "y": 1030,
+            "rotation": 0
+        },
+        {
+            "id": "V2",
+            "type": "voltage",
+            "label": "V2",
+            "value": 0.01,
+            "x": 100,
+            "y": 720,
+            "rotation": 90,
+            "hz": 5000
+        },
+        {
+            "id": "G3",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 100,
+            "y": 936,
+            "rotation": 0
+        },
+        {
+            "id": "C1",
+            "type": "capacitor",
+            "label": "C1",
+            "value": 1e-7,
+            "x": 240,
+            "y": 565,
+            "rotation": 0
+        },
+        {
+            "id": "C2",
+            "type": "capacitor",
+            "label": "C2",
+            "value": 1e-7,
+            "x": 1040,
+            "y": 430,
+            "rotation": 0
+        },
+        {
+            "id": "R5",
+            "type": "resistor",
+            "label": "RL",
+            "value": 4700,
+            "x": 1250,
+            "y": 790,
+            "rotation": 90
+        },
+        {
+            "id": "G4",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 1250,
+            "y": 1030,
+            "rotation": 0
+        }
+    ],
+    "wires": [
+        {
+            "from": "V1:0",
+            "to": "R1:0"
+        },
+        {
+            "from": "V1:0",
+            "to": "R3:0"
+        },
+        {
+            "from": "V1:1",
+            "to": "G2:0"
+        },
+        {
+            "from": "R2:1",
+            "to": "G1:0"
+        },
+        {
+            "from": "R4:1",
+            "to": "G2:0"
+        },
+        {
+            "from": "V2:1",
+            "to": "G3:0"
+        },
+        {
+            "from": "R5:1",
+            "to": "G4:0"
+        },
+        {
+            "from": "R1:1",
+            "to": "R2:0"
+        },
+        {
+            "from": "R2:0",
+            "to": "Q1:2"
+        },
+        {
+            "from": "Q1:2",
+            "to": "C1:1"
+        },
+        {
+            "from": "R3:1",
+            "to": "Q1:0"
+        },
+        {
+            "from": "Q1:0",
+            "to": "C2:0"
+        },
+        {
+            "from": "Q1:1",
+            "to": "R4:0"
+        },
+        {
+            "from": "V2:0",
+            "to": "C1:0"
+        },
+        {
+            "from": "C2:1",
+            "to": "R5:0"
+        }
+    ],
+    "output": "R5:0"
+}

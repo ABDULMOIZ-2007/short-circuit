@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:short_circuit/gemini.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
@@ -17,8 +18,10 @@ class FakeBackend {
   final requests = <Map<String, dynamic>>[];
   final saved = <String, Map<String, dynamic>>{};
   Map<String, dynamic>? recovered;
+
   Future<Map<String, dynamic>> call(Map<String, dynamic> request) async {
     requests.add(jsonDecode(jsonEncode(request)) as Map<String, dynamic>);
+
     switch (request['op']) {
       case 'restore':
         return {'ok': true, 'project': recovered, 'dirty': recovered != null};
@@ -62,6 +65,7 @@ class FakeBackend {
         throw StateError('Unexpected UI request ${request['op']}');
     }
   }
+
 }
 
 class FlowBackend extends FakeBackend {
@@ -69,16 +73,19 @@ class FlowBackend extends FakeBackend {
   Future<Map<String, dynamic>> call(Map<String, dynamic> request) async {
     if (request['op'] == 'simulate' || request['op'] == 'transient') {
       requests.add(copyProject(request));
+
       return executeNative(request);
     }
     return super.call(request);
   }
+
 }
 
 Future<void> mount(
   WidgetTester tester,
   FakeBackend backend,
   Size size, {
+  Gemini? assistant,
   double scale = 1,
   bool animations = false,
 }) async {
@@ -100,6 +107,7 @@ Future<void> mount(
           child: child!,
         ),
         home: Workbench(
+          assistant: assistant,
           nativeRequest: backend.call,
           projectDirectory: '/fake-mobile-projects',
         ),
@@ -119,6 +127,7 @@ Future<void> capture(WidgetTester tester, String name) async {
   debugDisableShadows = false;
   repaint(tester.binding.renderViews.first);
   await tester.pump();
+
   try {
     final boundary = tester.renderObject<RenderRepaintBoundary>(
       find.byKey(const ValueKey('qa-capture')),
@@ -153,6 +162,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     WidgetController.hitTestWarningShouldBeFatal = true;
+
     for (final entry in {
       'SpaceGrotesk': 'assets/fonts/SpaceGrotesk.ttf',
       'SCMono': 'assets/fonts/JetBrainsMono-Regular.ttf',
@@ -164,6 +174,7 @@ void main() {
           .load();
     }
     final mono = File('C:/Windows/Fonts/consola.ttf');
+
     if (mono.existsSync()) {
       await (FontLoader('monospace')..addFont(
             Future.value(ByteData.sublistView(mono.readAsBytesSync())),
@@ -171,6 +182,7 @@ void main() {
           .load();
     }
     final regular = File('C:/Windows/Fonts/segoeui.ttf');
+
     if (regular.existsSync()) {
       final loader = FontLoader(
         'Roboto',
@@ -180,6 +192,7 @@ void main() {
     final icons = File(
       'build/unit_test_assets/fonts/MaterialIcons-Regular.otf',
     );
+
     if (icons.existsSync()) {
       await (FontLoader('MaterialIcons')..addFont(
             Future.value(ByteData.sublistView(icons.readAsBytesSync())),
@@ -239,6 +252,7 @@ void main() {
           .001,
         ),
       );
+
       if (size.width < 500) {
         expect(
           viewer.transformationController!.value.getMaxScaleOnAxis(),
@@ -366,6 +380,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ComponentLibrary), findsOneWidget);
     await capture(tester, 'component-library');
+
     for (final type in componentNames.keys) {
       await tester.enterText(
         find.byKey(const ValueKey('component-search')),
@@ -695,6 +710,11 @@ void main() {
       last.firstWhere((c) => c['id'] == 'C1')['voltage'],
       greaterThan(4.9),
     );
+    await tester.ensureVisible(chart);
+    await tester.pumpAndSettle();
+    await tester.drag(chart, const Offset(48, 0));
+    await tester.pumpAndSettle();
+    expect(plot().cursor, isNotNull);
     await capture(tester, 'analysis-transient');
     await tester.ensureVisible(find.text('Current').last);
     await tester.pumpAndSettle();
@@ -704,4 +724,574 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  CircuitPainter drawing(WidgetTester t) =>
+      t
+              .widget<CustomPaint>(
+                find.byKey(const ValueKey('schematic-paint')),
+              )
+              .painter!
+          as CircuitPainter;
+  testWidgets(
+    'Inline assistant previews the selected part, applies and undoes',
+    (t) async {
+      await mount(t, FlowBackend(), const Size(390, 844));
+      await t.tap(find.byKey(const ValueKey('assist-status')));
+      await t.pumpAndSettle();
+      final scene = t.renderObject<RenderBox>(
+        find.byKey(const ValueKey('schematic-paint')),
+      );
+      await t.tapAt(scene.localToGlobal(const Offset(450, 180)));
+      await t.pumpAndSettle();
+      expect(find.text('Read'), findsOneWidget);
+      await t.tap(find.text('Read'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('4.0 mA'), findsOneWidget);
+      await t.enterText(find.byType(TextField), 'double it');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pumpAndSettle();
+      expect(find.text('PREVIEW'), findsOneWidget);
+      expect(find.textContaining('4.0 mA → 3.0 mA'), findsOneWidget);
+      expect(componentsOf(drawing(t).project)[1]['value'], 2000);
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(componentsOf(drawing(t).project)[1]['value'], 1000);
+      await t.enterText(find.byType(TextField), 'double it');
+      await t.tap(find.byTooltip('Send request'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Apply & run'));
+      await t.pumpAndSettle();
+      expect(componentsOf(drawing(t).project)[1]['value'], 2000);
+      await t.tap(find.text('Undo'));
+      await t.pumpAndSettle();
+      expect(componentsOf(drawing(t).project)[1]['value'], 1000);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('Short highlighted and fixed in place on a narrow phone', (
+    t,
+  ) async {
+    final b = FlowBackend()
+      ..recovered = jsonDecode(
+        File('examples/divider.sc.json').readAsStringSync(),
+      );
+    wiresOf(b.recovered!).add({'from': 'V1:0', 'to': 'V1:1'});
+    await mount(t, b, const Size(320, 640));
+    await t.tap(find.byKey(const ValueKey('run-simulation')));
+    await t.pumpAndSettle();
+    expect(drawing(t).faultId, 'V1');
+    await capture(t, 'inline-repair');
+    await t.tap(find.text('Fix it'));
+    await t.pumpAndSettle();
+    expect(drawing(t).faultId, isNull);
+    expect(drawing(t).result, isNotNull);
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(drawing(t).faultId, 'V1');
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Complete an edit in two messages and undo it', (t) async {
+    await mount(t, FlowBackend(), const Size(390, 844));
+    await t.tap(find.byKey(const ValueKey('assist-status')));
+    await t.pumpAndSettle();
+    Future<void> send(String words) async {
+      await t.enterText(find.byType(TextField), words);
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pumpAndSettle();
+    }
+
+    await send('add a 2k resistor to R2');
+    expect(find.textContaining('series or parallel'), findsOneWidget);
+    await send('parallel');
+    expect(componentsOf(drawing(t).project), hasLength(5));
+    await t.tap(find.text('Apply & run'));
+    await t.pumpAndSettle();
+    expect(drawing(t).selected, 'R3');
+    await send('change it');
+    await send('3.3k');
+    expect(componentsOf(drawing(t).project).last['value'], 3300);
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    await send('remove it');
+    await t.tap(find.text('Apply & run'));
+    await t.pumpAndSettle();
+    expect(componentsOf(drawing(t).project), hasLength(4));
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(componentsOf(drawing(t).project), hasLength(5));
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Two voltage sources, three resistors and a grounded shared rail',
+    (t) async {
+      final channel = const MethodChannel('short_circuit/image');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final file = File('assets/brand/icon-192.png');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => file.readAsBytesSync(),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final p =
+          jsonDecode(File('examples/junction.sc.json').readAsStringSync())
+              as Map<String, dynamic>;
+      final netlist = copyProject(p);
+      netlist.remove('wires');
+      final nets = {
+        'V1': ['left', '0'],
+        'R1': ['left', 'junction'],
+        'R2': ['junction', '0'],
+        'R3': ['junction', 'right'],
+        'V2': ['right', 'GND'],
+        'G1': ['0'],
+      };
+
+      for (final part in componentsOf(netlist)) {
+        part['nodes'] = nets[part['id']];
+      }
+      String? sent;
+      final fake = Gemini(
+        transport: (key, body) async {
+          if (sent == null) {
+            sent = jsonEncode(body);
+            throw const GeminiBusy(503);
+          }
+          expect(jsonEncode(body), sent);
+          expect(jsonEncode(body['generationConfig']), contains('nodes'));
+          return {
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {
+                      'text': jsonEncode({
+                        ...netlist,
+                        'kind': 'new',
+                        'message': 'Two DC sources',
+                        'checks': 'Check polarity',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        },
+      )..begin('test');
+      await mount(t, StageBackend(), const Size(390, 844), assistant: fake);
+      await t.tap(find.byTooltip('Attach schematic'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Choose a schematic'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Scan circuit'));
+      await t.pump();
+      expect(find.textContaining('retry 1 of 2'), findsOneWidget);
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(find.text('PREVIEW'), findsOneWidget);
+      await t.tap(find.byType(Checkbox));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Apply & run'));
+      await t.pumpAndSettle();
+
+      for (final frame in [
+        drawing(t).result!,
+        executeNative({'op': 'simulate', 'project': p})['result'],
+      ]) {
+        final rows = frame['components'] as List;
+        dynamic row(String id) => rows.singleWhere((r) => r['id'] == id);
+        expect(row('R2')['voltage'], closeTo(8, 1e-7));
+        for (final e in {'R1': 1, 'R2': 2 / 3, 'R3': 1 / 3}.entries) {
+          expect(row(e.key)['current'], closeTo(e.value, 1e-7));
+        }
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+      await mount(t, StageBackend()..recovered = p, const Size(390, 844));
+      await t.tap(find.byKey(const ValueKey('run-simulation')));
+      await t.pumpAndSettle();
+      await capture(t, 'two-source');
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final empty in [false, true]) {
+    testWidgets('Photo editor preserves reference, empty=$empty', (t) async {
+      final fake = Gemini(
+        transport: (k, b) async {
+          if (empty) throw const FormatException('No service.');
+          return {
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {
+                      'text': jsonEncode({
+                        'kind': 'new',
+                        'message': 'Draft',
+                        'checks': 'Check the load',
+                        'components': [
+                          {
+                            'type': 'voltage',
+                            'id': 'V1',
+                            'value': 5,
+                            'x': 100,
+                            'y': 300,
+                            'rotation': 90,
+                            'nodes': ['a', '?'],
+                          },
+                          {
+                            'type': 'resistor',
+                            'id': 'R1',
+                            'value': -1,
+                            'x': 460,
+                            'y': 150,
+                            'nodes': ['a', '?'],
+                          },
+                          {'type': 'unsupported', 'id': 'X1'},
+                          {
+                            'type': 'resistor',
+                            'id': 'R1',
+                            'value': '2k',
+                            'x': 770,
+                            'y': 300,
+                            'rotation': 90,
+                            'nodes': ['?', '0'],
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        },
+      )..begin('test');
+      const channel = MethodChannel('short_circuit/image');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => File('assets/brand/icon-192.png').readAsBytesSync(),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await mount(t, StageBackend(), const Size(360, 780), assistant: fake);
+      await t.tap(find.byTooltip('Attach schematic'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Choose a schematic'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Scan circuit'));
+      await t.pumpAndSettle();
+
+      if (!empty) {
+        expect(find.textContaining('Default values: R1'), findsOneWidget);
+        await capture(t, 'photo-draft');
+      }
+      await t.tap(find.text(empty ? 'Draw manually with photo' : 'Edit draft'));
+      await t.pumpAndSettle();
+      final p = drawing(t).project;
+      expect(componentsOf(p).length, empty ? 0 : 3);
+      expect(wiresOf(p).length, empty ? 0 : 1);
+      expect(drawing(t).result, isNull);
+
+      if (!empty) {
+        expect(componentsOf(p).last['id'], 'R2');
+        expect(componentsOf(p).last['value'], 2000);
+      }
+      await t.tap(find.text('Photo'));
+      await t.pumpAndSettle();
+      expect(find.text('Original schematic'), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  testWidgets(
+    'Import image requires review, uses real C++ then applies and undoes',
+    (t) async {
+      final fake = Gemini(
+        transport: (key, body) async {
+          expect(
+            body['contents'][0]['parts'][1]['inlineData']['mimeType'],
+            'image/jpeg',
+          );
+          final data = jsonDecode(
+            File('examples/led.sc.json').readAsStringSync(),
+          );
+          return {
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {
+                      'text': jsonEncode({
+                        ...data,
+                        'kind': 'new',
+                        'message': 'LED circuit',
+                        'checks': 'Check LED polarity.',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        },
+      )..begin('testing');
+      const channel = MethodChannel('short_circuit/image');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => File('assets/brand/icon-192.png').readAsBytesSync(),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await mount(t, StageBackend(), const Size(390, 844), assistant: fake);
+      await t.tap(find.byTooltip('Attach schematic'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Choose a schematic'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Send request'));
+      await t.pumpAndSettle();
+      expect(find.text('PREVIEW'), findsOneWidget);
+      expect(find.text('Edit draft'), findsOneWidget);
+      await t.tap(find.byType(Checkbox));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Apply & run'));
+      await t.pumpAndSettle();
+      expect(drawing(t).project['title'], 'Imported schematic');
+      await t.tap(find.text('Undo'));
+      await t.pumpAndSettle();
+      expect(drawing(t).project['title'], 'Voltage divider');
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('Integrated what-if sweep updates only a copy', (t) async {
+    await mount(t, StageBackend(), const Size(390, 844));
+    final scene = t.renderObject<RenderBox>(
+      find.byKey(const ValueKey('schematic-paint')),
+    );
+    await t.tapAt(scene.localToGlobal(const Offset(450, 180)));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('What if'));
+    await t.pumpAndSettle();
+    await t.drag(find.byType(Slider), const Offset(60, 0));
+    await t.pumpAndSettle();
+    expect(componentsOf(drawing(t).project)[1]['value'], 1000);
+    await capture(t, 'what-if');
+    await t.tap(find.text('Apply & run'));
+    await t.pumpAndSettle();
+    expect(componentsOf(drawing(t).project)[1]['value'], greaterThan(1000));
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Gemini on: edit only R3 in a parallel divider, run and undo', (
+    t,
+  ) async {
+    var calls = 0;
+    final ai = Gemini(
+      transport: (key, body) async {
+        calls++;
+        throw StateError('Simple edits must stay on the device');
+      },
+    )..begin('testing');
+    final p =
+        jsonDecode(File('examples/divider.sc.json').readAsStringSync())
+            as Map<String, dynamic>;
+    componentsOf(p).add({
+      'id': 'R3',
+      'label': 'R3',
+      'type': 'resistor',
+      'value': 2000,
+      'x': 450,
+      'y': 40,
+      'rotation': 0,
+    });
+    wiresOf(p).addAll([
+      {'from': 'R1:0', 'to': 'R3:0'},
+      {'from': 'R1:1', 'to': 'R3:1'},
+    ]);
+    await mount(
+      t,
+      StageBackend()..recovered = p,
+      const Size(390, 844),
+      assistant: ai,
+    );
+    expect(ai.enabled, isTrue);
+    final before = copyProject(drawing(t).project);
+    final expected = copyProject(before);
+    componentsOf(expected).singleWhere((p) => p['id'] == 'R3')['value'] = 500;
+    await t.tap(find.byKey(const ValueKey('assist-status')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'change R3 to 500 ohm');
+    await t.testTextInput.receiveAction(TextInputAction.send);
+    await t.pumpAndSettle();
+    expect(calls, 0);
+    expect(drawing(t).project, expected);
+    await t.tap(find.text('Apply & run'));
+    await t.pumpAndSettle();
+    expect(drawing(t).project, expected);
+    final rows = drawing(t).result!['components'] as List;
+    num amps(String id) =>
+        (rows.singleWhere((p) => p['id'] == id)['current'] as num).abs();
+    expect(amps('V1'), closeTo(.005142857, 1e-8));
+    expect(amps('R3'), closeTo(.003428571, 1e-8));
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(drawing(t).project, before);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('AC divider restores a live waveform and opens probe view', (
+    t,
+  ) async {
+    final p =
+        jsonDecode(File('examples/ac.sc.json').readAsStringSync())
+            as Map<String, dynamic>;
+    await mount(
+      t,
+      FlowBackend()..recovered = p,
+      const Size(390, 844),
+      animations: true,
+    );
+    await t.tap(find.byKey(const ValueKey('run-simulation')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 420));
+    final first = drawing(t).result!['components'][0]['voltage'];
+    await t.pump(const Duration(milliseconds: 300));
+    expect(drawing(t).result!['components'][0]['voltage'], isNot(first));
+    expect(drawing(t).showAmps, isTrue);
+    await t.tap(find.byKey(const ValueKey('ac-pause')));
+    await t.pumpAndSettle();
+    final frozen = drawing(t).result;
+    await t.pump(const Duration(milliseconds: 100));
+    expect(drawing(t).result, frozen);
+
+    expect(
+      find
+          .byType(CustomPaint)
+          .evaluate()
+          .any((e) => (e.widget as CustomPaint).painter is ScopeStrip),
+      isTrue,
+    );
+    await capture(t, 'ac-workspace');
+    await t.tap(find.byKey(const ValueKey('nav-results')));
+    await t.pumpAndSettle();
+    expect(
+      find
+          .byType(CustomPaint)
+          .evaluate()
+          .any((e) => (e.widget as CustomPaint).painter is ResultChart),
+      isTrue,
+    );
+    await capture(t, 'ac-results');
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Inline prompt and setup on a small screen', (t) async {
+    await mount(t, StageBackend(), const Size(320, 640));
+    await t.tap(find.text('Qwen'));
+    await t.pumpAndSettle();
+    expect(find.text('Gemini API key'), findsOneWidget);
+    await t.tap(find.text('Use Qwen'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Ask Short Circuit…'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'what if I double the supply?');
+    await t.testTextInput.receiveAction(TextInputAction.send);
+    await t.pumpAndSettle();
+    expect(find.textContaining('8.0 mA'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    expect(componentsOf(drawing(t).project)[0]['value'], 12);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Live build animates on a narrow display', (t) async {
+    await mount(t, StageBackend(), const Size(320, 640), animations: true);
+    await t.tap(find.byTooltip('Fullscreen'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 600));
+    await t.ensureVisible(find.text('3 branches'));
+    await t.pump();
+    await t.tap(find.text('3 branches'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 750));
+    await capture(t, 'stage-motion');
+    await t.pump(const Duration(seconds: 3));
+    expect(find.textContaining('17.0 mA'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('PNP live wiring demo runs and recovers', (t) async {
+    await mount(t, StageBackend(), const Size(390, 844));
+    await t.tap(find.byTooltip('Fullscreen'));
+    await t.pumpAndSettle();
+    Future<void> send(String words) async {
+      await t.enterText(find.byType(TextField), words);
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pumpAndSettle();
+
+      for (final label in ['Apply & run', 'Apply']) {
+        if (find.text(label).evaluate().isNotEmpty) {
+          await t.tap(find.text(label));
+          await t.pumpAndSettle();
+          break;
+        }
+      }
+    }
+
+    await send('Build a 5 V PNP LED switch');
+    await send('read Q1');
+    expect(find.textContaining('Saturation'), findsOneWidget);
+    await capture(t, 'pnp-on');
+    await send('open S1');
+    await send('read Q1');
+    expect(find.textContaining('Cutoff'), findsOneWidget);
+    await send('close S1');
+    await send('disconnect Q1 base from R2:0');
+    expect(find.textContaining('Check wiring'), findsOneWidget);
+    await send('fix it');
+    await send('read Q1');
+    expect(find.textContaining('Saturation'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Present, change a branch, catch and repair a fault', (t) async {
+    await mount(t, StageBackend(), const Size(390, 844));
+    await t.tap(find.byTooltip('Fullscreen'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('3 branches'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('17.0 mA'), findsOneWidget);
+    await capture(t, 'stage-start');
+    await t.tap(find.text('Double branch 2'));
+    await t.pumpAndSettle();
+    expect(find.text('R2   10.0 mA'), findsOneWidget);
+    await t.ensureVisible(find.text('Disconnect R3'));
+    await t.pump();
+    await t.tap(find.text('Disconnect R3'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Check wiring'), findsOneWidget);
+    await capture(t, 'stage-fault');
+    await t.tap(find.text('C++ trace'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('CircuitFault& fault'), findsOneWidget);
+    await capture(t, 'stage-trace');
+    await t.tap(find.text('Back to circuit'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Fix it'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Check wiring'), findsNothing);
+    await t.tap(find.byTooltip('Exit fullscreen'));
+    await t.pumpAndSettle();
+    expect(componentsOf(drawing(t).project), hasLength(5));
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+class StageBackend extends FakeBackend {
+  @override
+  Future<Map<String, dynamic>> call(Map<String, dynamic> q) async {
+    if (['review', 'simulate', 'design'].contains(q['op'])) {
+      return executeNative(q);
+    }
+    return super.call(q);
+  }
+
 }
