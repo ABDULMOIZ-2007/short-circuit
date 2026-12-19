@@ -7,9 +7,11 @@ import 'package:short_circuit_core/short_circuit_core.dart';
 Map<String, dynamic> project(String name) =>
     jsonDecode(File('examples/$name.sc.json').readAsStringSync())
         as Map<String, dynamic>;
+
 Map<String, dynamic> solve(Map<String, dynamic> p) =>
     executeNative({'op': 'simulate', 'project': p})['result']
         as Map<String, dynamic>;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test('Series circuit becomes one continuous closed particle route', () {

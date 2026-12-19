@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'project_view.dart';
 
-const currentColor = Color(0xfff4cd79);
+const currentColor = Color(0xff58ddf7);
 
 class FlowRoute {
   FlowRoute(this.metric, this.current, this.closed);
@@ -38,21 +38,24 @@ class CurrentFlowGeometry {
     }
 
     for (final row in (result['wires'] as List? ?? [])) {
-      if (row['determinate'] != true) continue;
+      if (row['determinate'] != true || hiddenReturn(project, row)) continue;
       final from = row['from'] as String, to = row['to'] as String;
       final a = terminalPosition(project, from),
           b = terminalPosition(project, to);
       if (a != null && b != null) {
-        add(from, to, [a, wireCorner(project, from, a, b), b], row['current']);
+        add(from, to, wirePath(project, from, a, b), row['current']);
       }
     }
     final readings = {
       for (final row in (result['components'] as List? ?? [])) row['id']: row,
     };
+
     for (final part in componentsOf(project)) {
       final id = part['id'] as String, row = readings[id];
-      if (row == null) continue;
+
+      if (row == null || isRail(project, part)) continue;
       final count = pinCount(part['type'] as String);
+
       if (count == 2) {
         var local = <Offset>[const Offset(-48, 0), const Offset(48, 0)];
         if (part['type'] == 'resistor') {
@@ -160,6 +163,7 @@ class CurrentFlowGeometry {
       }
     }
     final incoming = <String, List<int>>{}, outgoing = <String, List<int>>{};
+
     for (int i = 0; i < edges.length; i++) {
       incoming.putIfAbsent(edges[i].to, () => []).add(i);
       outgoing.putIfAbsent(edges[i].from, () => []).add(i);
@@ -191,6 +195,7 @@ class CurrentFlowGeometry {
       if (points.length < 2) return;
       final closed = (points.first - points.last).distance < .01;
       final path = schematicPolyline(points, 5 / scale.clamp(.08, 5.0));
+
       for (final metric in path.computeMetrics()) {
         if (metric.length > 1) {
           routes.add(FlowRoute(metric, edges[first].current, closed));
@@ -201,12 +206,14 @@ class CurrentFlowGeometry {
     // Start at junctions first, then collect closed series loops.
     for (int i = 0; i < edges.length; i++) {
       final previous = incoming[edges[i].from];
+
       if (previous?.length != 1 || !joins(previous!.single, i)) trace(i);
     }
     for (int i = 0; i < edges.length; i++) {
       trace(i);
     }
   }
+
   final routes = <FlowRoute>[];
 }
 
@@ -218,16 +225,19 @@ class CurrentFlowPainter extends CustomPainter {
     this.result, {
     required this.clock,
     this.viewScale = 1,
+    this.steadySpeed = false,
     this.lightCanvas = false,
   }) : geometry = CurrentFlowGeometry(project, result, viewScale),
        super(repaint: clock);
   final Map<String, dynamic> project, result;
   final Animation<double> clock;
   final double viewScale;
-  final bool lightCanvas;
+  final bool lightCanvas, steadySpeed;
   final CurrentFlowGeometry geometry;
+
   static bool carriesCurrent(Object? value) =>
       value is num && value.isFinite && value.abs() >= 1e-9;
+
   @override
   void paint(Canvas canvas, Size size) {
     final zoom = viewScale.clamp(.08, 5.0),
@@ -240,17 +250,17 @@ class CurrentFlowPainter extends CustomPainter {
     final halo = Paint()
       ..color = color.withValues(alpha: lightCanvas ? .14 : .16);
     final core = Paint()
-      ..color = lightCanvas ? const Color(0xffd79428) : const Color(0xfffff1c8);
+      ..color = lightCanvas ? const Color(0xffd79428) : const Color(0xffeaffff);
     for (final route in geometry.routes) {
       final metric = route.metric;
       final count = (metric.length * zoom / 37).round().clamp(1, 700);
       final spacing = metric.length / count;
-      final speed = (22 + 23 * math.log(1 + route.current * 1000)).clamp(
-        22.0,
-        105.0,
-      );
+      final speed = steadySpeed
+          ? 78.0
+          : (22 + 23 * math.log(1 + route.current * 1000)).clamp(22.0, 105.0);
       final cycles = math.max(1, (speed * 10 / (spacing * zoom)).round());
       final advance = ((clock.value * cycles) % 1) * spacing;
+
       for (int n = 0; n < count; n++) {
         final distance = (n * spacing + advance) % metric.length;
         final tangent = metric.getTangentForOffset(distance);
@@ -285,4 +295,5 @@ class CurrentFlowPainter extends CustomPainter {
       old.viewScale != viewScale ||
       old.lightCanvas != lightCanvas ||
       old.clock != clock;
+
 }

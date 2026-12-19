@@ -3,9 +3,11 @@
 
 using namespace short_circuit;
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[])
+{
     const std::string path = argc > 1 ? argv[1] : "divider.dc.txt";
-    try {
+    try
+    {
         Circuit circuit;
         const int supply = circuit.addNode("Supply");
         const int tap = circuit.addNode("Tap");
@@ -33,12 +35,17 @@ int main(int argc, char* argv[]) {
         Circuit restored = projects.load(path);
         std::cout << "Reloaded tap = " << restored.solveDC()[tap] << " V\n";
 
-        try {
+        try
+        {
             Resistor invalid("Invalid", supply, tap, 0.0);
-        } catch (const std::invalid_argument& problem) {
+        }
+        catch (const std::invalid_argument& problem)
+        {
             std::cout << "Validation: " << problem.what() << '\n';
         }
-    } catch (const std::exception& problem) {
+    }
+    catch (const std::exception& problem)
+    {
         std::cerr << "Error: " << problem.what() << '\n';
         return 1;
     }

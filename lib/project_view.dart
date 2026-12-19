@@ -3,10 +3,10 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
-const accent = Color(0xffd4f57a),
-    muted = Color(0xff8b9c9f),
-    panel = Color(0xff151e22),
-    edge = Color(0xff2a373b);
+const accent = Color(0xff79c4ff),
+    muted = Color(0xff9ea8bd),
+    panel = Color(0xff171b22),
+    edge = Color(0xff2c3440);
 const worldWidth = 4800.0, worldHeight = 3200.0;
 const componentNames = <String, String>{
   'resistor': 'Resistor',
@@ -89,8 +89,8 @@ const componentDescriptions = <String, String>{
   'inductor': 'Store magnetic energy; simulate RL and RLC responses.',
   'potentiometer': 'Three terminals with an adjustable wiper.',
   'switch': 'Open or close a branch. Double-tap to toggle.',
-  'voltage': 'An independent DC voltage supply.',
-  'current': 'An independent DC current supply.',
+  'voltage': 'DC or AC sine · set peak and frequency.',
+  'current': 'DC or AC sine · set peak and frequency.',
   'ground': 'The common 0 V reference.',
   'diode': 'Nonlinear silicon junction with anode and cathode.',
   'led': 'A light-emitting junction with a visible powered state.',
@@ -98,11 +98,13 @@ const componentDescriptions = <String, String>{
   'npn': 'Three-terminal Ebers–Moll transistor model.',
   'pnp': 'Complementary three-terminal transistor model.',
 };
+
 int pinCount(String type) => type == 'ground'
     ? 1
     : ['npn', 'pnp', 'potentiometer'].contains(type)
     ? 3
     : 2;
+
 List<String> pinNames(String type) => switch (type) {
   'npn' || 'pnp' => const ['C', 'E', 'B'],
   'potentiometer' => const ['A', 'B', 'W'],
@@ -110,10 +112,17 @@ List<String> pinNames(String type) => switch (type) {
   'ground' => const ['0 V'],
   _ => const ['+', '−'],
 };
+
 String componentValue(Map<String, dynamic> c) {
   final type = c['type'] as String;
+
+  if ((c['hz'] ?? 0) > 0) {
+    return '~ ${engineering(c['value'], componentUnits[type]!)} · ${engineering(c['hz'], 'Hz')}';
+  }
   if (type == 'ground') return '0 V';
+
   if (type == 'switch') return (c['value'] as num) > .5 ? 'Closed' : 'Open';
+
   if (type == 'npn' || type == 'pnp') {
     return 'β ${engineering(c['value'] as num).trim()}';
   }
@@ -122,12 +131,16 @@ String componentValue(Map<String, dynamic> c) {
 
 Map<String, dynamic> copyProject(Map<String, dynamic> p) =>
     jsonDecode(jsonEncode(p)) as Map<String, dynamic>;
+
 List<Map<String, dynamic>> componentsOf(Map<String, dynamic> p) =>
     (p['components'] as List).cast<Map<String, dynamic>>();
+
 List<Map<String, dynamic>> wiresOf(Map<String, dynamic> p) =>
     (p['wires'] as List).cast<Map<String, dynamic>>();
+
 String engineering(num value, [String unit = '']) {
   if (!value.isFinite) return '—';
+
   if (value.abs() < 1e-15 || value == 0) return '0 $unit';
   final scales = <double, String>{
     1e12: 'T',
@@ -140,6 +153,7 @@ String engineering(num value, [String unit = '']) {
     1e-9: 'n',
     1e-12: 'p',
   };
+
   for (final e in scales.entries) {
     if (value.abs() >= e.key || e.key == 1e-12) {
       return '${num.parse((value / e.key).toStringAsPrecision(4))} ${e.value}$unit';
@@ -152,6 +166,7 @@ double parseEngineering(String text) {
   final m = RegExp(
     r'^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([TGMkmunpµμ]?)(?:Ω|ohm|V|A|F|H)?$',
   ).firstMatch(text.trim());
+
   if (m == null) {
     throw const FormatException('Use a value such as 4.7k, 10µ, or 0.001.');
   }
@@ -169,16 +184,20 @@ double parseEngineering(String text) {
     'p': 1e-12,
   };
   final v = double.parse(m[1]!) * f[m[2]!]!;
+
   if (!v.isFinite) throw const FormatException('Enter a finite number.');
+
   return v;
 }
 
 Offset localPin(String type, int terminal) {
   if (type == 'ground') return Offset.zero;
+
   if (type == 'npn' || type == 'pnp') {
     return const [Offset(24, -48), Offset(24, 48), Offset(-48, 0)][terminal];
   }
   if (type == 'potentiometer' && terminal == 2) return const Offset(0, 48);
+
   return Offset(terminal == 0 ? -48 : 48, 0);
 }
 
@@ -194,9 +213,12 @@ Offset pinPosition(Map<String, dynamic> c, int terminal) {
 
 Offset? terminalPosition(Map<String, dynamic> p, String terminal) {
   final t = terminal.split(':');
+
   if (t.length != 2) return null;
   final index = int.tryParse(t[1]);
+
   if (index == null) return null;
+
   for (final c in componentsOf(p)) {
     if (c['id'] == t[0] &&
         index >= 0 &&
@@ -205,6 +227,76 @@ Offset? terminalPosition(Map<String, dynamic> p, String terminal) {
     }
   }
   return null;
+}
+
+Offset partCenter(Map c) =>
+    Offset((c['x'] as num).toDouble(), (c['y'] as num).toDouble());
+
+bool hiddenReturn(Map<String, dynamic> p, Map w) {
+  final a = w['from'], b = w['to'];
+  final parts = componentsOf(p);
+
+  return parts.any(
+        (c) =>
+            c['rail'] == true &&
+            c['type'] == 'voltage' &&
+            (a == "${c['id']}:1" || b == "${c['id']}:1"),
+      ) &&
+      parts.any(
+        (c) =>
+            c['type'] == 'ground' &&
+            (a == "${c['id']}:0" || b == "${c['id']}:0"),
+      );
+}
+
+bool isRail(Map<String, dynamic> p, Map c) {
+  if (c['rail'] != true || c['type'] != 'voltage') return false;
+  final key = "${c['id']}:1";
+
+  return wiresOf(
+    p,
+  ).any((w) => (w['from'] == key || w['to'] == key) && hiddenReturn(p, w));
+}
+
+// The painter, particle animation and touch tests share exactly one route.
+List<Offset> wirePath(Map<String, dynamic> p, String from, Offset a, Offset b) {
+  final first = wireCorner(p, from, a, b);
+  List<Offset> best = [a, first, b];
+  int hits(List<Offset> path) {
+    var count = 0;
+
+    for (int i = 1; i < path.length; i++) {
+      final area = Rect.fromPoints(path[i - 1], path[i]).inflate(23);
+
+      for (final c in componentsOf(p)) {
+        final o = partCenter(c);
+        if (c['type'] == 'ground' && (o == a || o == b)) continue;
+        if (area.contains(o)) count++;
+      }
+    }
+    return count;
+  }
+
+  var score = hits(best);
+
+  if (score > 0) {
+    for (final d in [0.0, 72.0, -72.0, 144.0, -144.0]) {
+      final mid = (a + b) / 2 + Offset(d, d);
+
+      for (final path in [
+        [a, Offset(mid.dx, a.dy), Offset(mid.dx, b.dy), b],
+        [a, Offset(a.dx, mid.dy), Offset(b.dx, mid.dy), b],
+      ]) {
+        final n = hits(path);
+        if (n < score) {
+          best = path;
+          score = n;
+        }
+        if (score == 0) return best;
+      }
+    }
+  }
+  return best;
 }
 
 Offset wireCorner(
@@ -219,16 +311,44 @@ Offset wireCorner(
   final direction =
       a -
       Offset((source['x'] as num).toDouble(), (source['y'] as num).toDouble());
-  return direction.dy.abs() > direction.dx.abs()
-      ? Offset(a.dx, b.dy)
-      : Offset(b.dx, a.dy);
+  final vertical = direction.dy.abs() > direction.dx.abs();
+  final first = vertical ? Offset(a.dx, b.dy) : Offset(b.dx, a.dy);
+
+  if ((a.dx - b.dx).abs() < 1 || (a.dy - b.dy).abs() < 1) return first;
+  // Use the same elbow for the painted wire, current particles and hit testing.
+  int collisions(Offset corner) {
+    final one = Rect.fromPoints(a, corner).inflate(24);
+    final two = Rect.fromPoints(corner, b).inflate(24);
+    int hits = 0;
+
+    for (final c in componentsOf(project)) {
+      final center = Offset(
+        (c['x'] as num).toDouble(),
+        (c['y'] as num).toDouble(),
+      );
+
+      if (c['type'] == 'ground' && (center == a || center == b)) continue;
+
+      if (one.contains(center) || two.contains(center)) hits++;
+    }
+    return hits;
+  }
+
+  final count = collisions(first);
+
+  if (count == 0) return first;
+  final other = vertical ? Offset(b.dx, a.dy) : Offset(a.dx, b.dy);
+
+  return collisions(other) < count ? other : first;
 }
 
 Path schematicPolyline(List<Offset> points, double radius) {
   final p = Path()..moveTo(points.first.dx, points.first.dy);
+
   for (int i = 1; i < points.length - 1; i++) {
     final a = points[i - 1], b = points[i], c = points[i + 1];
     final before = b - a, after = c - b;
+
     if (before.distance < .01 || after.distance < .01) continue;
     final cosine =
         (before.dx * after.dx + before.dy * after.dy) /
@@ -241,6 +361,7 @@ Path schematicPolyline(List<Offset> points, double radius) {
     p.quadraticBezierTo(b.dx, b.dy, end.dx, end.dy);
   }
   p.lineTo(points.last.dx, points.last.dy);
+
   return p;
 }
 
@@ -272,6 +393,7 @@ void drawCircuitSymbol(Canvas canvas, String type, double value, Paint pen) {
           ..lineTo(48, 0),
         pen,
       );
+
       if (type == 'potentiometer') {
         arrow(const Offset(0, 48), const Offset(0, 9));
       }
@@ -283,6 +405,7 @@ void drawCircuitSymbol(Canvas canvas, String type, double value, Paint pen) {
     case 'inductor':
       line(-48, 0, -28, 0);
       final path = Path()..moveTo(-28, 0);
+
       for (int i = 0; i < 4; i++) {
         final x = -28 + i * 14.0;
         path.cubicTo(x, -21, x + 14, -21, x + 14, 0);
@@ -294,6 +417,7 @@ void drawCircuitSymbol(Canvas canvas, String type, double value, Paint pen) {
       line(-48, 0, -24, 0);
       line(24, 0, 48, 0);
       canvas.drawCircle(Offset.zero, 24, pen);
+
       if (type == 'voltage') {
         line(-12, -8, -2, -8);
         line(-7, -13, -7, -3);
@@ -321,6 +445,7 @@ void drawCircuitSymbol(Canvas canvas, String type, double value, Paint pen) {
         pen,
       );
       line(17, -21, 17, 21);
+
       if (type == 'zener') {
         line(17, -21, 25, -25);
         line(17, 21, 9, 25);
@@ -337,6 +462,7 @@ void drawCircuitSymbol(Canvas canvas, String type, double value, Paint pen) {
       line(24, -34, 24, -48);
       line(-10, 15, 24, 34);
       line(24, 34, 24, 48);
+
       if (type == 'npn') {
         arrow(const Offset(1, 21), const Offset(23, 33));
       } else {
@@ -362,6 +488,7 @@ class SymbolPreview extends StatelessWidget {
   final double size;
   final Color color;
   final double? value;
+
   @override
   Widget build(BuildContext context) => CustomPaint(
     size: Size.square(size),
@@ -371,6 +498,7 @@ class SymbolPreview extends StatelessWidget {
       value ?? componentDefaults[type] ?? 0,
     ),
   );
+
 }
 
 class _SymbolPreviewPainter extends CustomPainter {
@@ -378,6 +506,7 @@ class _SymbolPreviewPainter extends CustomPainter {
   final String type;
   final Color color;
   final double value;
+
   @override
   void paint(Canvas canvas, Size size) {
     canvas.translate(size.width / 2, size.height / 2);
@@ -398,6 +527,7 @@ class _SymbolPreviewPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SymbolPreviewPainter old) =>
       old.type != type || old.color != color || old.value != value;
+
 }
 
 class CircuitPainter extends CustomPainter {
@@ -407,22 +537,33 @@ class CircuitPainter extends CustomPainter {
     this.wireStart,
     this.result,
     this.selectedWire,
+    this.faultId,
     this.viewScale = 1,
     this.lightCanvas = false,
+    this.heatRating,
+    this.showAmps = false,
+    this.allReadings = false,
     this.wirePreview,
   });
   final Map<String, dynamic> project;
   final String? selected, wireStart;
   final Map<String, dynamic>? result;
   final int? selectedWire;
+  final String? faultId;
   final double viewScale;
   final bool lightCanvas;
+  final double? heatRating;
+  final bool showAmps, allReadings;
   final Offset? wirePreview;
+
   Color get background =>
-      lightCanvas ? const Color(0xfff7f7f3) : const Color(0xff0b1215);
+      lightCanvas ? const Color(0xfff7f7f3) : const Color(0xff0c0e13);
+
   Color get ink =>
-      lightCanvas ? const Color(0xff343a40) : const Color(0xffd3e4df);
+      lightCanvas ? const Color(0xff343a40) : const Color(0xffeff5ff);
+
   double get zoom => viewScale.clamp(.08, 5);
+
   void text(
     Canvas canvas,
     String value,
@@ -445,6 +586,7 @@ class CircuitPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout();
     final topLeft = at - Offset(center ? p.width / 2 : 0, 0);
+
     if (mask) {
       canvas.drawRRect(
         RRect.fromRectAndRadius(
@@ -461,7 +603,7 @@ class CircuitPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawColor(background, BlendMode.src);
     final grid = Paint()
-      ..color = lightCanvas ? const Color(0xffd3d5d1) : const Color(0xff263338)
+      ..color = lightCanvas ? const Color(0xffd3d5d1) : const Color(0xff374258)
       ..strokeWidth = 1.25 / zoom
       ..strokeCap = StrokeCap.round;
     final visible = canvas.getLocalClipBounds();
@@ -471,6 +613,7 @@ class CircuitPainter extends CustomPainter {
         ? 48.0
         : 24.0;
     final points = <Offset>[];
+
     for (
       double x = (visible.left / step).floor() * step;
       x <= visible.right;
@@ -484,6 +627,33 @@ class CircuitPainter extends CustomPainter {
         points.add(Offset(x, y));
       }
     }
+    if (!lightCanvas) {
+      final major = Paint()
+        ..color = const Color(0x193a5474)
+        ..strokeWidth = .8 / zoom;
+      for (
+        double x = (visible.left / (step * 4)).floor() * step * 4;
+        x < visible.right;
+        x += step * 4
+      ) {
+        canvas.drawLine(
+          Offset(x, visible.top),
+          Offset(x, visible.bottom),
+          major,
+        );
+      }
+      for (
+        double y = (visible.top / (step * 4)).floor() * step * 4;
+        y < visible.bottom;
+        y += step * 4
+      ) {
+        canvas.drawLine(
+          Offset(visible.left, y),
+          Offset(visible.right, y),
+          major,
+        );
+      }
+    }
     canvas.drawPoints(ui.PointMode.points, points, grid);
     final wp = Paint()
       ..strokeWidth = 2 / zoom
@@ -491,23 +661,38 @@ class CircuitPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     final wires = wiresOf(project);
+
     for (int i = 0; i < wires.length; i++) {
       final w = wires[i],
           a = terminalPosition(project, w['from'] as String),
           b = terminalPosition(project, w['to'] as String);
       if (a == null || b == null) continue;
-      final corner = wireCorner(project, w['from'] as String, a, b);
+
+      if (hiddenReturn(project, w)) continue;
+      final route = wirePath(project, w['from'], a, b);
       wp.color = i == selectedWire
           ? const Color(0xffef8b36)
           : result != null
-          ? const Color(0xff8daf9f)
+          ? const Color(0xff43c3e9)
           : lightCanvas
           ? const Color(0xff66717a)
-          : const Color(0xff72918e);
-      canvas.drawPath(schematicPolyline([a, corner, b], 5 / zoom), wp);
+          : const Color(0xff7e90ae);
+      final trace = schematicPolyline(route, 7 / zoom);
+
+      if (result != null && !lightCanvas) {
+        canvas.drawPath(
+          trace,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 7 / zoom
+            ..color = wp.color.withValues(alpha: .085),
+        );
+      }
+      canvas.drawPath(trace, wp);
     }
     if (wireStart != null && wirePreview != null) {
       final a = terminalPosition(project, wireStart!);
+
       if (a != null) {
         final corner = wireCorner(project, wireStart!, a, wirePreview!);
         canvas.drawPath(
@@ -517,7 +702,19 @@ class CircuitPainter extends CustomPainter {
       }
     }
     final rows = (result?['components'] as List?) ?? [];
-    for (final c in componentsOf(project)) {
+    final parts = componentsOf(project);
+    final space = [
+      for (final part in parts)
+        Rect.fromCircle(center: partCenter(part), radius: 34 + 4 / zoom),
+    ];
+
+    for (final c in [
+      if (selected != null) ...parts.where((c) => c['id'] == selected),
+      ...parts.where((c) => c['id'] != selected),
+    ]) {
+      if (!visible.inflate(170 / zoom).contains(partCenter(c))) continue;
+      final rail = isRail(project, c);
+
       final type = c['type'] as String, active = c['id'] == selected;
       final center = Offset(
             (c['x'] as num).toDouble(),
@@ -525,17 +722,56 @@ class CircuitPainter extends CustomPainter {
           ),
           angle = (c['rotation'] as num? ?? 0) * math.pi / 180;
       Map<String, dynamic>? reading;
+
       for (final r in rows) {
         if (r['id'] == c['id']) {
           reading = r as Map<String, dynamic>;
           break;
         }
       }
+      if (c['id'] == faultId) {
+        final ring = Paint()
+          ..color = const Color(0xffffad5c)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2 / zoom;
+        canvas.drawCircle(
+          center,
+          64 + 4 / zoom,
+          Paint()..color = const Color(0x22ffad5c),
+        );
+        canvas.drawCircle(center, 64 + 4 / zoom, ring);
+      }
+      if (type == 'resistor' && heatRating != null && reading != null) {
+        final ratio = (reading['power'] as num) / heatRating!;
+        final color = ratio > 1
+            ? Colors.redAccent
+            : ratio > .75
+            ? Colors.amber
+            : Colors.tealAccent;
+        canvas.drawCircle(
+          center,
+          43,
+          Paint()..color = color.withValues(alpha: .12),
+        );
+        canvas.drawCircle(
+          center,
+          40,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2 / zoom,
+        );
+      }
       if (type == 'led' && ((reading?['current'] as num?) ?? 0) > .00001) {
         canvas.drawCircle(
           center,
           31,
-          Paint()..color = const Color(0xffffbd48).withValues(alpha: .22),
+          Paint()
+            ..color = const Color(0xffffbd48).withValues(
+              alpha: (.06 + ((reading?["current"] as num?) ?? 0) * 22)
+                  .clamp(.06, .48)
+                  .toDouble(),
+            ),
         );
         canvas.drawCircle(
           center,
@@ -546,6 +782,7 @@ class CircuitPainter extends CustomPainter {
       canvas.save();
       canvas.translate(center.dx, center.dy);
       canvas.rotate(angle);
+
       if (active) {
         final rect = RRect.fromRectAndRadius(
           Rect.fromCenter(
@@ -557,72 +794,130 @@ class CircuitPainter extends CustomPainter {
         );
         canvas.drawRRect(
           rect,
-          Paint()..color = const Color(0xffaace69).withValues(alpha: .09),
+          Paint()..color = const Color(0xff57deff).withValues(alpha: .09),
         );
         canvas.drawRRect(
           rect,
           Paint()
-            ..color = const Color(0xffaace69)
+            ..color = const Color(0xff57deff)
             ..strokeWidth = 1.5 / zoom
             ..style = PaintingStyle.stroke,
         );
       }
       final pen = Paint()
-        ..color = active ? const Color(0xffaace69) : ink
+        ..color = active
+            ? const Color(0xff57deff)
+            : lightCanvas
+            ? ink
+            : switch (type) {
+                'voltage' || 'current' => const Color(0xffffce82),
+                'npn' || 'pnp' || 'diode' || 'led' => const Color(0xffc5adff),
+                'ground' => const Color(0xff67eabb),
+                _ => const Color(0xffc6dcff),
+              }
         ..strokeWidth = 2.1 / zoom
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
-      drawCircuitSymbol(canvas, type, (c['value'] as num).toDouble(), pen);
-      canvas.restore();
-      if (zoom > .28 || active) {
-        final vertical = (c['rotation'] as num? ?? 0) % 180 == 90,
-            side = type == 'npn' || type == 'pnp';
-        final label =
-            center +
-            (side
-                ? Offset(math.max(53, 32 + 12 / zoom), -16 / zoom)
-                : Offset(
-                    vertical ? math.max(42, 25 + 12 / zoom) : 0,
-                    vertical
-                        ? -16 / zoom
-                        : type == 'ground'
-                        ? -30 / zoom
-                        : -18 - 38 / zoom,
-                  ));
-        text(
-          canvas,
-          c['label'] as String,
-          label,
-          center: !vertical && !side,
-          color: active ? const Color(0xffaace69) : ink,
+      if (rail) {
+        canvas.drawLine(const Offset(-48, 0), const Offset(-10, 0), pen);
+        canvas.drawPath(
+          Path()
+            ..moveTo(-10, -23)
+            ..lineTo(22, 0)
+            ..lineTo(-10, 23)
+            ..close(),
+          pen,
         );
-        if (type != 'ground') {
-          text(
-            canvas,
-            componentValue(c),
-            label + Offset(0, 19 / zoom),
-            size: 10.5,
-            center: !vertical && !side,
-            color: lightCanvas
-                ? const Color(0xff65768e)
-                : const Color(0xff9bb2aa),
+      } else if ((c['hz'] ?? 0) > 0) {
+        canvas.drawLine(const Offset(-48, 0), const Offset(-24, 0), pen);
+        canvas.drawLine(const Offset(24, 0), const Offset(48, 0), pen);
+        canvas.drawCircle(Offset.zero, 24, pen);
+        canvas.drawPath(
+          Path()
+            ..moveTo(-14, 0)
+            ..cubicTo(-7, -25, -7, 0, 0, 0)
+            ..cubicTo(7, 0, 7, 25, 14, 0),
+          pen,
+        );
+        if (type == 'current') {
+          canvas.drawPath(
+            Path()
+              ..moveTo(8, -10)
+              ..lineTo(14, -7)
+              ..lineTo(8, -4),
+            pen,
           );
         }
-        if (reading != null) {
-          text(
-            canvas,
-            engineering(reading['voltage'] as num, 'V'),
-            vertical || side
-                ? label + Offset(0, 38 / zoom)
-                : center + Offset(0, 18 + 12 / zoom),
-            size: 10.5,
-            center: !vertical,
-            color: const Color(0xffaace69),
-          );
+      } else {
+        if (type == 'ground' && zoom < .45) {
+          canvas.scale(.45 / zoom);
+          pen.strokeWidth = 2 / .45;
+        }
+        drawCircuitSymbol(canvas, type, (c['value'] as num).toDouble(), pen);
+      }
+      canvas.restore();
+
+      if (type != 'ground' || active) {
+        final full = active || allReadings;
+        final lines = <(String, Color)>[
+          (c['label'] as String, active ? accent : ink),
+          if (type != 'ground' && (full || zoom >= .4 || rail))
+            (componentValue(c), lightCanvas ? const Color(0xff536479) : muted),
+          if (type != 'ground' && reading != null && (full || zoom >= .7)) ...[
+            (
+              engineering(reading['voltage'] as num, 'V'),
+              lightCanvas ? Colors.blue.shade900 : accent,
+            ),
+            if (showAmps)
+              (
+                engineering(reading['current'] as num, 'A'),
+                lightCanvas ? Colors.orange.shade900 : const Color(0xffffbf76),
+              ),
+          ],
+        ];
+        // Work in screen pixels so labels keep a readable size as the scene scales.
+        while (lines.isNotEmpty) {
+          final width =
+              (lines.map((l) => l.$1.length).reduce(math.max) * 7 + 9) / zoom;
+          final height = (lines.length * 15 + 4) / zoom;
+          final d = 38 + 8 / zoom;
+          final side = [
+            Offset(d, -height / 2),
+            Offset(-width - d, -height / 2),
+          ];
+          final ends = [Offset(-width / 2, -height - d), Offset(-width / 2, d)];
+          final vertical =
+              math.sin(angle).abs() > .5 || type == 'npn' || type == 'pnp';
+          final options = vertical ? [...side, ...ends] : [...ends, ...side];
+          Rect? chosen;
+          for (final offset in options) {
+            final box = (center + offset) & Size(width, height);
+            if (!space.any(box.overlaps)) {
+              chosen = box;
+              break;
+            }
+          }
+          if (chosen == null && !full) {
+            lines.removeLast();
+            continue;
+          }
+          chosen ??= (center + options.first) & Size(width, height);
+          space.add(chosen);
+          for (int j = 0; j < lines.length; j++) {
+            text(
+              canvas,
+              lines[j].$1,
+              chosen.topLeft + Offset(4 / zoom, (2 + j * 15) / zoom),
+              size: j == 0 ? 11 : 10,
+              color: lines[j].$2,
+            );
+          }
+          break;
         }
       }
       for (int k = 0; k < pinCount(type); k++) {
+        if (k == 1 && rail) continue;
         final pos = pinPosition(c, k), pending = wireStart == '${c['id']}:$k';
         canvas.drawCircle(
           pos,
@@ -655,18 +950,29 @@ class CircuitPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CircuitPainter old) => true;
+
 }
 
-class ResultChart extends CustomPainter {
+abstract class ResultChart extends CustomPainter {
   final List<Map<String, dynamic>> samples;
   final String component;
   final String metric;
+
   String get unit => metric == 'current'
       ? 'A'
       : metric == 'power'
       ? 'W'
       : 'V';
-  ResultChart(this.samples, this.component, {this.metric = 'voltage'});
+
+  final double? cursor;
+
+  ResultChart(
+    this.samples,
+    this.component, {
+    this.metric = 'voltage',
+    this.cursor,
+  });
+
   void label(Canvas canvas, String text, Offset at, {bool right = false}) {
     final painter = TextPainter(
       text: TextSpan(
@@ -679,74 +985,77 @@ class ResultChart extends CustomPainter {
   }
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (samples.length < 2 || size.width < 90) return;
-    final values = samples
+  bool shouldRepaint(covariant ResultChart oldDelegate) => true;
+
+}
+
+class ScopeStrip extends CustomPainter {
+  final List<Map<String, dynamic>> frames;
+  final String id, metric;
+  final int? index;
+
+  ScopeStrip(this.frames, this.id, this.metric, {this.index});
+
+  @override
+  void paint(Canvas c, Size s) {
+    final values = frames
         .map(
-          (s) =>
-              ((s['components'] as List).firstWhere(
-                        (c) => c['id'] == component,
+          (f) =>
+              ((f['components'] as List).firstWhere(
+                        (r) => r['id'] == id,
                       )[metric]
                       as num)
                   .toDouble(),
         )
         .toList();
-    final peak = math.max(
-      values.reduce(math.max).abs(),
-      values.reduce(math.min).abs(),
-    );
-    final padding = math.max(peak * .1, 1e-12);
-    final high = math.max(0.0, values.reduce(math.max)) + padding;
-    final low = math.min(0.0, values.reduce(math.min)) - padding;
-    final plot = Rect.fromLTRB(47, 8, size.width - 8, size.height - 24);
-    final start = (samples.first['time'] as num).toDouble(),
-        end = (samples.last['time'] as num).toDouble();
-    if (end <= start || plot.height <= 0) return;
-    final grid = Paint()
-      ..color = edge
-      ..strokeWidth = 1;
-    for (int k = 0; k <= 3; k++) {
-      final y = plot.top + k * plot.height / 3;
-      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
-      label(
-        canvas,
-        engineering(high - k * (high - low) / 3, unit),
-        Offset(plot.left - 6, y - 5),
-        right: true,
-      );
-    }
-    label(canvas, engineering(start, 's'), Offset(plot.left, plot.bottom + 7));
-    label(
-      canvas,
-      engineering(end, 's'),
-      Offset(plot.right, plot.bottom + 7),
-      right: true,
-    );
+    if (values.length < 2) return;
+    final max = values.reduce(math.max), min = values.reduce(math.min);
     final path = Path();
-    for (int k = 0; k < values.length; k++) {
-      final time = (samples[k]['time'] as num).toDouble();
-      final point = Offset(
-        plot.left + (time - start) / (end - start) * plot.width,
-        plot.bottom - (values[k] - low) / (high - low) * plot.height,
-      );
-      if (k == 0) {
-        path.moveTo(point.dx, point.dy);
+
+    for (int i = 0; i < values.length; i++) {
+      final x = i * s.width / (values.length - 1),
+          y = max == min
+              ? s.height / 2
+              : 3 + (max - values[i]) * (s.height - 6) / (max - min);
+      if (i == 0) {
+        path.moveTo(x, y);
       } else {
-        path.lineTo(point.dx, point.dy);
+        path.lineTo(x, y);
       }
     }
-    canvas.save();
-    canvas.clipRect(plot);
-    canvas.drawPath(
+    final grid = Paint()..color = const Color(0x334f748a);
+
+    for (int j = 0; j <= 12; j++) {
+      c.drawLine(
+        Offset(j * s.width / 12, 1),
+        Offset(j * s.width / 12, s.height - 1),
+        grid,
+      );
+    }
+    c.drawLine(Offset(0, s.height / 2), Offset(s.width, s.height / 2), grid);
+
+    if (index != null) {
+      final x = index! * s.width / (values.length - 1);
+      final y = max == min
+          ? s.height / 2
+          : 3 + (max - values[index!]) * (s.height - 6) / (max - min);
+      c.drawLine(Offset(x, 0), Offset(x, s.height), Paint()..color = accent);
+      c.drawCircle(Offset(x, y), 4, Paint()..color = accent);
+    }
+    c.drawPath(
       path,
       Paint()
-        ..color = accent
-        ..strokeWidth = 2.5
-        ..style = PaintingStyle.stroke,
+        ..color = metric == 'voltage' ? const Color(0xffffc16e) : accent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
     );
-    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant ResultChart oldDelegate) => true;
+  bool shouldRepaint(ScopeStrip old) =>
+      index != old.index ||
+      frames != old.frames ||
+      metric != old.metric ||
+      id != old.id;
+
 }

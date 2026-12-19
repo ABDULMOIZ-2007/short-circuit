@@ -1,0 +1,181 @@
+{
+    "schema": 1,
+    "id": "bridgeFilter",
+    "title": "Full-wave bridge + filter",
+    "description": "50 Hz \u00b7 10 V peak \u00b7 1 k\u03a9 load \u00b7 47 \u00b5F",
+    "components": [
+        {
+            "id": "V1",
+            "type": "voltage",
+            "label": "V1",
+            "value": 10,
+            "x": 180,
+            "y": 400,
+            "rotation": 90,
+            "hz": 50
+        },
+        {
+            "id": "D1",
+            "type": "diode",
+            "label": "D1",
+            "value": 0.7,
+            "x": 450,
+            "y": 245,
+            "rotation": 270
+        },
+        {
+            "id": "D2",
+            "type": "diode",
+            "label": "D2",
+            "value": 0.7,
+            "x": 750,
+            "y": 245,
+            "rotation": 270
+        },
+        {
+            "id": "D3",
+            "type": "diode",
+            "label": "D3",
+            "value": 0.7,
+            "x": 450,
+            "y": 555,
+            "rotation": 270
+        },
+        {
+            "id": "D4",
+            "type": "diode",
+            "label": "D4",
+            "value": 0.7,
+            "x": 750,
+            "y": 555,
+            "rotation": 270
+        },
+        {
+            "id": "G1",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 450,
+            "y": 740,
+            "rotation": 0
+        },
+        {
+            "id": "G2",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 750,
+            "y": 740,
+            "rotation": 0
+        },
+        {
+            "id": "R2",
+            "type": "resistor",
+            "label": "Rref",
+            "value": 1000000.0,
+            "x": 190,
+            "y": 800,
+            "rotation": 90
+        },
+        {
+            "id": "G3",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 190,
+            "y": 960,
+            "rotation": 0
+        },
+        {
+            "id": "R1",
+            "type": "resistor",
+            "label": "RL",
+            "value": 1000,
+            "x": 1050,
+            "y": 400,
+            "rotation": 90
+        },
+        {
+            "id": "G4",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 1050,
+            "y": 740,
+            "rotation": 0
+        },
+        {
+            "id": "C1",
+            "type": "capacitor",
+            "label": "C1",
+            "value": 4.7e-5,
+            "x": 1350,
+            "y": 400,
+            "rotation": 90
+        },
+        {
+            "id": "G5",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 1350,
+            "y": 740,
+            "rotation": 0
+        }
+    ],
+    "wires": [
+        {
+            "from": "V1:0",
+            "to": "D1:0"
+        },
+        {
+            "from": "D1:0",
+            "to": "D3:1"
+        },
+        {
+            "from": "V1:1",
+            "to": "D2:0"
+        },
+        {
+            "from": "D2:0",
+            "to": "D4:1"
+        },
+        {
+            "from": "D4:1",
+            "to": "R2:0"
+        },
+        {
+            "from": "D1:1",
+            "to": "D2:1"
+        },
+        {
+            "from": "D2:1",
+            "to": "R1:0"
+        },
+        {
+            "from": "R1:0",
+            "to": "C1:0"
+        },
+        {
+            "from": "D3:0",
+            "to": "G1:0"
+        },
+        {
+            "from": "D4:0",
+            "to": "G2:0"
+        },
+        {
+            "from": "R2:1",
+            "to": "G3:0"
+        },
+        {
+            "from": "R1:1",
+            "to": "G4:0"
+        },
+        {
+            "from": "C1:1",
+            "to": "G5:0"
+        }
+    ],
+    "output": "R1:0"
+}

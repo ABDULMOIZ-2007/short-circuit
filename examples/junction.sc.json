@@ -1,0 +1,91 @@
+{
+    "schema": 1,
+    "id": "two-source",
+    "title": "Two-source junction",
+    "components": [
+        {
+            "id": "V1",
+            "type": "voltage",
+            "label": "V1",
+            "value": 12,
+            "x": 200,
+            "y": 410,
+            "rotation": 90
+        },
+        {
+            "id": "R1",
+            "type": "resistor",
+            "label": "R1",
+            "value": 4,
+            "x": 370,
+            "y": 210,
+            "rotation": 0
+        },
+        {
+            "id": "R2",
+            "type": "resistor",
+            "label": "R2",
+            "value": 12,
+            "x": 540,
+            "y": 410,
+            "rotation": 90
+        },
+        {
+            "id": "R3",
+            "type": "resistor",
+            "label": "R3",
+            "value": 6,
+            "x": 710,
+            "y": 210,
+            "rotation": 0
+        },
+        {
+            "id": "V2",
+            "type": "voltage",
+            "label": "V2",
+            "value": 6,
+            "x": 880,
+            "y": 410,
+            "rotation": 90
+        },
+        {
+            "id": "G1",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 540,
+            "y": 710,
+            "rotation": 0
+        }
+    ],
+    "wires": [
+        {
+            "from": "R1:0",
+            "to": "V1:0"
+        },
+        {
+            "from": "R3:1",
+            "to": "V2:0"
+        },
+        {
+            "from": "R1:1",
+            "to": "R3:0"
+        },
+        {
+            "from": "R2:0",
+            "to": "R1:1"
+        },
+        {
+            "from": "R2:1",
+            "to": "V1:1"
+        },
+        {
+            "from": "R2:1",
+            "to": "V2:1"
+        },
+        {
+            "from": "G1:0",
+            "to": "R2:1"
+        }
+    ]
+}

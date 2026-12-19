@@ -8,6 +8,7 @@ import 'package:short_circuit_core/short_circuit_core.dart';
 Map<String, dynamic> example(String name) =>
     jsonDecode(File('examples/$name.sc.json').readAsStringSync())
         as Map<String, dynamic>;
+
 void main() {
   test('Real C++ FFI returns the 8 V divider and conserves power', () {
     final result =
@@ -80,6 +81,7 @@ void main() {
       final result = response['result'] as Map<String, dynamic>;
       expect(result['powerBalance'], closeTo(0, 1e-8), reason: name);
       final rows = result['components'] as List;
+
       if (name == 'led') {
         expect(
           rows.firstWhere((c) => c['id'] == 'X1')['current'],

@@ -1,0 +1,99 @@
+{
+    "schema": 1,
+    "id": "halfFilter",
+    "title": "Half-wave + filter",
+    "description": "50 Hz \u00b7 10 V peak \u00b7 1 k\u03a9 load \u00b7 47 \u00b5F",
+    "components": [
+        {
+            "id": "V1",
+            "type": "voltage",
+            "label": "V1",
+            "value": 10,
+            "x": 180,
+            "y": 400,
+            "rotation": 90,
+            "hz": 50
+        },
+        {
+            "id": "D1",
+            "type": "diode",
+            "label": "D1",
+            "value": 0.7,
+            "x": 460,
+            "y": 195,
+            "rotation": 0
+        },
+        {
+            "id": "G1",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 180,
+            "y": 535,
+            "rotation": 0
+        },
+        {
+            "id": "R1",
+            "type": "resistor",
+            "label": "RL",
+            "value": 1000,
+            "x": 1050,
+            "y": 400,
+            "rotation": 90
+        },
+        {
+            "id": "G2",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 1050,
+            "y": 740,
+            "rotation": 0
+        },
+        {
+            "id": "C1",
+            "type": "capacitor",
+            "label": "C1",
+            "value": 4.7e-5,
+            "x": 1350,
+            "y": 400,
+            "rotation": 90
+        },
+        {
+            "id": "G3",
+            "type": "ground",
+            "label": "GND",
+            "value": 0,
+            "x": 1350,
+            "y": 740,
+            "rotation": 0
+        }
+    ],
+    "wires": [
+        {
+            "from": "V1:0",
+            "to": "D1:0"
+        },
+        {
+            "from": "V1:1",
+            "to": "G1:0"
+        },
+        {
+            "from": "R1:1",
+            "to": "G2:0"
+        },
+        {
+            "from": "C1:1",
+            "to": "G3:0"
+        },
+        {
+            "from": "D1:1",
+            "to": "R1:0"
+        },
+        {
+            "from": "R1:0",
+            "to": "C1:0"
+        }
+    ],
+    "output": "R1:0"
+}

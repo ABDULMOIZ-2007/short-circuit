@@ -9,12 +9,15 @@ void main(List<String> args) async {
     // Optional precompiled host library for Windows test environments without MSVC.
     // Android releases always compile the bundled C++ source through the NDK.
     final hostLibrary = input.packageRoot.resolve(
-      '../../build/host/short_circuit_core.dll',
+      input.config.code.targetOS == OS.linux
+          ? '../../build/host/libshort_circuit_core.so'
+          : '../../build/host/short_circuit_core.dll',
     );
     final testLibrary = File.fromUri(hostLibrary).existsSync()
         ? hostLibrary.toFilePath()
         : null;
-    if (input.config.code.targetOS == OS.windows &&
+    if ((input.config.code.targetOS == OS.windows ||
+            input.config.code.targetOS == OS.linux) &&
         input.config.code.targetArchitecture == Architecture.x64 &&
         testLibrary != null) {
       final file = Uri.file(testLibrary);
@@ -29,6 +32,11 @@ void main(List<String> args) async {
       output.dependencies.add(file);
       output.dependencies.add(input.packageRoot.resolve('src/engine.hpp'));
       output.dependencies.add(
+        input.packageRoot.resolve('src/measurements.hpp'),
+      );
+      output.dependencies.add(input.packageRoot.resolve("src/design.hpp"));
+      output.dependencies.add(input.packageRoot.resolve("src/review.hpp"));
+      output.dependencies.add(
         input.packageRoot.resolve('src/short_circuit.cpp'),
       );
       return;
@@ -42,6 +50,9 @@ void main(List<String> args) async {
       std: 'c++17',
     );
     output.dependencies.add(input.packageRoot.resolve('src/engine.hpp'));
+    output.dependencies.add(input.packageRoot.resolve('src/measurements.hpp'));
+    output.dependencies.add(input.packageRoot.resolve("src/design.hpp"));
+    output.dependencies.add(input.packageRoot.resolve("src/review.hpp"));
     output.dependencies.add(input.packageRoot.resolve('src/short_circuit.h'));
     await builder.run(input: input, output: output);
   });
