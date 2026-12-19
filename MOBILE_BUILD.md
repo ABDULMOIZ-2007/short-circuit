@@ -10,7 +10,7 @@ This package contains the Flutter/C++ source. The tested toolchain is Flutter 3.
 4. Open a new PowerShell window. Install the packages and select the JDK and SDK for Flutter.
 
 ~~~powershell
-& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="$env:ANDROID_HOME" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="$env:ANDROID_HOME" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 flutter config --jdk-dir "$env:JAVA_HOME"
 flutter config --android-sdk "$env:ANDROID_HOME"
 ~~~
@@ -81,7 +81,7 @@ The Android smoke test exercises the packaged native library, an example simulat
 
 ## Current delivery status
 
-Version 0.5 includes the redesigned dark circuit lab, 13 component types, a 4800 × 3200 workspace, continuous current-particle streams and selectable playback speeds. See README.md and docs/ui-validation.json for release evidence. Version 0.2 was confirmed working on the user's Android phone; no phone or emulator is attached to the 0.5 build session.
+Version 0.6 adds the offline designer, measurements, fault challenges, scope and sharing tools. The current Studio application ID is edu.moiz.short_circuit.studio91. Use the smoke test above to verify a new build on a physical device. The screenshots and validation data in docs cover the earlier 0.5 build.
 
 ### Windows host tests without Visual Studio
 
